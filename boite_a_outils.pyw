@@ -4778,6 +4778,12 @@ def page_entretien(self, cadre):
     self.apercu = libelle(ranger_, "Clique sur Aperçu pour voir ce qui serait rangé (ça ne déplace rien).", 10, GRIS)
     self.apercu.pack(fill="x")
     self.plan = {}
+    libelle(ranger_, "Captures d'écran par jeu", 13, TEXTE, True).pack(fill="x", pady=(22, 0))
+    libelle(ranger_, "Range tes captures (Win+Impr écran, Game Bar) dans un dossier par jeu, grâce aux parties enregistrées "
+                     "dans Jeux > Sessions. Les captures prises hors d'une partie ne bougent pas.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 8))
+    Bouton(ranger_, "📂 Trier mes captures", self.trier_captures).pack(anchor="w")
+    self.info_captures = libelle(ranger_, "", 10, GRIS)
+    self.info_captures.pack(fill="x", pady=(6, 0))
 
     # ----- Démarrage -----
     demarrage = onglets.ajouter("Démarrage")
@@ -4923,6 +4929,67 @@ def lancer_rangement(self):
         n = ranger(self.plan)
         self.apercu.config(text=pluriel(f"✓ {n} fichier(s) rangé(s)", n), fg=VERT)
         self.btn_ranger.activer(False)
+
+
+DOSSIERS_CAPTURES = [Path.home() / "Pictures" / "Screenshots", Path.home() / "Pictures" / "Captures d’écran",
+                     Path.home() / "Videos" / "Captures"]
+EXTENSIONS_CAPTURES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".mp4")
+
+
+def nom_de_dossier(texte):
+    """« ARK: Survival Evolved » -> « ARK Survival Evolved » (Windows refuse certains caractères)."""
+    return " ".join("".join(" " if c in '<>:"/\\|?*' else c for c in texte).split()).strip(" .") or "Jeu"
+
+
+def plan_captures(sessions, dossiers=None, marge=60):
+    """{dossier du jeu: [captures]} : une capture va au jeu dont la partie était en cours quand elle a été prise."""
+    parties = [(s["debut"] - marge, s["debut"] + s.get("duree", 0) + marge, s["jeu"]) for s in sessions if s.get("jeu")]
+    plan = {}
+    for dossier in dossiers or DOSSIERS_CAPTURES:
+        if not dossier.exists():
+            continue
+        for f in dossier.iterdir():
+            try:
+                if not (f.is_file() and f.suffix.lower() in EXTENSIONS_CAPTURES):
+                    continue
+                quand = f.stat().st_mtime
+            except OSError:
+                continue
+            for debut, fin, jeu in parties:
+                if debut <= quand <= fin:
+                    plan.setdefault(dossier / nom_de_dossier(jeu), []).append(f)
+                    break
+    return plan
+
+
+def ranger_captures(plan):
+    deplaces = 0
+    for dossier, liste in plan.items():
+        dossier.mkdir(exist_ok=True)
+        for f in liste:
+            cible, n = dossier / f.name, 1
+            while cible.exists():
+                cible = dossier / f"{f.stem} ({n}){f.suffix}"
+                n += 1
+            try:
+                shutil.move(str(f), str(cible))
+                deplaces += 1
+            except OSError:
+                pass
+    return deplaces
+
+
+@methode
+def trier_captures(self):
+    plan = plan_captures(self.sessions)
+    total = sum(len(l) for l in plan.values())
+    if not total:
+        self.info_captures.config(text="Aucune capture prise pendant une partie enregistrée. Rien à trier.", fg=GRIS)
+        return
+    lignes = [pluriel(f"{d.name} : {len(l)} capture(s)", len(l)) for d, l in sorted(plan.items(), key=lambda x: -len(x[1]))]
+    if messagebox.askyesno("Captures d'écran", "Ranger ces captures dans un dossier par jeu ?\n\n" + "\n".join(lignes)):
+        n = ranger_captures(plan)
+        self.info_captures.config(text=pluriel(f"✓ {n} capture(s) rangée(s) par jeu", n), fg=VERT)
 
 
 @methode
