@@ -1,6 +1,6 @@
 {
-  "version": "3.3.1",
+  "version": "3.3.2",
   "plugin": "1.4.7",
-  "notes": "Les mises à jour s'installent toutes seules quand la boîte à outils est rangée près de l'horloge et que tu ne joues pas. Vérification toutes les heures.",
-  "sha256": "e8b3bf17c97e748061d9ab0c7898b16f9c64f90d7ddf5cd65cdde343de5bc009"
+  "notes": "Nouveau : une alerte quand tu peux libérer de la place (à partir de 10 Go, réglable dans Réglages > Alertes), et Entretien > Ranger > « Trier mes captures » qui range tes captures d'écran dans un dossier par jeu.",
+  "sha256": "8ce308e32fad244c53994de9d23de7cbb1979fb35cd7bc15443213651163e4ce"
 }

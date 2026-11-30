@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.3.1"
+VERSION = "3.3.2"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -80,6 +80,7 @@ REGLAGES_DEFAUT = {
     # --- nouveautés de la v3 ---
     "notifications": True,       # petites alertes Windows (surchauffe, disque plein, fin de partie...)
     "alerte_disque": 90,         # % de remplissage à partir duquel un disque est signalé
+    "seuil_place": 10,           # Go récupérables à partir desquels « Tu peux libérer… » apparaît dans À faire
     "auto_profil": False,        # changer de profil tout seul quand un jeu démarre / s'arrête
     "profil_en_jeu": "Jeu",
     "accent": "Cyan",            # couleur des boutons : Cyan, Rose, Violet ou Vert
@@ -3079,6 +3080,7 @@ def page_accueil(self, cadre):
     self.dessiner_a_faire()
     self.racine.after(500, self.maj_mesures)
     self.racine.after(800, self.maj_disques_dash)
+    self.racine.after(90 * 1000, self.verifier_place_liberable)
     self.racine.after(1500, self.suivre_musique)
     self.racine.after(5 * 60 * 1000, self.sauver_historique_regulierement)
 
@@ -3546,6 +3548,44 @@ def basculer_micro(self):
         self.afficher_micro()
         self.toast("Micro coupé" if coupe else "Micro réactivé", "alerte" if coupe else "ok")
     self.en_fond(lambda: micro("basculer"), ensuite)
+
+
+# ---------- place libérable (une fois par jour) ----------
+
+def mesurer_place_liberable():
+    """Ce que le nettoyage pourrait récupérer, zone par zone (sans rien supprimer).
+    Les mises à jour Windows sont laissées de côté : il faut l'accès administrateur pour les lire."""
+    tailles = {}
+    for zone in zones_nettoyage():
+        if zone["cle"] == "maj":
+            continue
+        try:
+            if zone["cle"] == "medal":
+                tailles[zone["nom"]] = sum(c.stat().st_size for c in vieux_clips())
+            else:
+                tailles[zone["nom"]] = sum(taille_dossier(d) for d in zone["dossiers"] if d.exists())
+        except OSError:
+            pass
+    return tailles
+
+
+@methode
+def verifier_place_liberable(self):
+    def ensuite(tailles):
+        try:
+            if isinstance(tailles, Exception) or not tailles:
+                return
+            total = sum(tailles.values())
+            if total >= float(REGLAGES.get("seuil_place", 10)) * 1024 ** 3:
+                gros = sorted(tailles.items(), key=lambda z: -z[1])[:2]
+                detail = " · ".join(f"{nom.split(' (')[0]} : {taille_lisible(t)}" for nom, t in gros if t)
+                self.tache("place", "info", f"Tu peux libérer {taille_lisible(total)}", detail, "Nettoyer",
+                           lambda: (self.aller_a("Entretien", "Nettoyer"), self.analyser()))
+            else:
+                self.tache_finie("place")
+        finally:   # on remesure une fois par jour
+            self.racine.after(24 * 3600 * 1000, self.verifier_place_liberable)
+    self.en_fond(mesurer_place_liberable, ensuite)
 
 
 # =============================================================
@@ -4738,6 +4778,12 @@ def page_entretien(self, cadre):
     self.apercu = libelle(ranger_, "Clique sur Aperçu pour voir ce qui serait rangé (ça ne déplace rien).", 10, GRIS)
     self.apercu.pack(fill="x")
     self.plan = {}
+    libelle(ranger_, "Captures d'écran par jeu", 13, TEXTE, True).pack(fill="x", pady=(22, 0))
+    libelle(ranger_, "Range tes captures (Win+Impr écran, Game Bar) dans un dossier par jeu, grâce aux parties enregistrées "
+                     "dans Jeux > Sessions. Les captures prises hors d'une partie ne bougent pas.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 8))
+    Bouton(ranger_, "📂 Trier mes captures", self.trier_captures).pack(anchor="w")
+    self.info_captures = libelle(ranger_, "", 10, GRIS)
+    self.info_captures.pack(fill="x", pady=(6, 0))
 
     # ----- Démarrage -----
     demarrage = onglets.ajouter("Démarrage")
@@ -4883,6 +4929,67 @@ def lancer_rangement(self):
         n = ranger(self.plan)
         self.apercu.config(text=pluriel(f"✓ {n} fichier(s) rangé(s)", n), fg=VERT)
         self.btn_ranger.activer(False)
+
+
+DOSSIERS_CAPTURES = [Path.home() / "Pictures" / "Screenshots", Path.home() / "Pictures" / "Captures d’écran",
+                     Path.home() / "Videos" / "Captures"]
+EXTENSIONS_CAPTURES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".mp4")
+
+
+def nom_de_dossier(texte):
+    """« ARK: Survival Evolved » -> « ARK Survival Evolved » (Windows refuse certains caractères)."""
+    return " ".join("".join(" " if c in '<>:"/\\|?*' else c for c in texte).split()).strip(" .") or "Jeu"
+
+
+def plan_captures(sessions, dossiers=None, marge=60):
+    """{dossier du jeu: [captures]} : une capture va au jeu dont la partie était en cours quand elle a été prise."""
+    parties = [(s["debut"] - marge, s["debut"] + s.get("duree", 0) + marge, s["jeu"]) for s in sessions if s.get("jeu")]
+    plan = {}
+    for dossier in dossiers or DOSSIERS_CAPTURES:
+        if not dossier.exists():
+            continue
+        for f in dossier.iterdir():
+            try:
+                if not (f.is_file() and f.suffix.lower() in EXTENSIONS_CAPTURES):
+                    continue
+                quand = f.stat().st_mtime
+            except OSError:
+                continue
+            for debut, fin, jeu in parties:
+                if debut <= quand <= fin:
+                    plan.setdefault(dossier / nom_de_dossier(jeu), []).append(f)
+                    break
+    return plan
+
+
+def ranger_captures(plan):
+    deplaces = 0
+    for dossier, liste in plan.items():
+        dossier.mkdir(exist_ok=True)
+        for f in liste:
+            cible, n = dossier / f.name, 1
+            while cible.exists():
+                cible = dossier / f"{f.stem} ({n}){f.suffix}"
+                n += 1
+            try:
+                shutil.move(str(f), str(cible))
+                deplaces += 1
+            except OSError:
+                pass
+    return deplaces
+
+
+@methode
+def trier_captures(self):
+    plan = plan_captures(self.sessions)
+    total = sum(len(l) for l in plan.values())
+    if not total:
+        self.info_captures.config(text="Aucune capture prise pendant une partie enregistrée. Rien à trier.", fg=GRIS)
+        return
+    lignes = [pluriel(f"{d.name} : {len(l)} capture(s)", len(l)) for d, l in sorted(plan.items(), key=lambda x: -len(x[1]))]
+    if messagebox.askyesno("Captures d'écran", "Ranger ces captures dans un dossier par jeu ?\n\n" + "\n".join(lignes)):
+        n = ranger_captures(plan)
+        self.info_captures.config(text=pluriel(f"✓ {n} capture(s) rangée(s) par jeu", n), fg=VERT)
 
 
 @methode
@@ -5177,6 +5284,8 @@ def page_reglages(self, cadre):
     ligne(alertes, "alerte_cpu", "nombre", "Alerte température du processeur (°C)", "Ton i5-13600KF supporte jusqu'à 100 °C. Conseillé : 90.")
     ligne(alertes, "alerte_gpu", "nombre", "Alerte température de la carte graphique (°C)", "Conseillé pour ta RTX 4070 Ti : 83.")
     ligne(alertes, "alerte_disque", "nombre", "Signaler un disque rempli à plus de (%)", "Un SSD trop plein ralentit. Conseillé : 90.")
+    ligne(alertes, "seuil_place", "nombre", "Proposer un nettoyage à partir de (Go)",
+          "Une fois par jour, je mesure ce qui peut être nettoyé (fichiers temporaires, caches, vieux clips). Rien n'est supprimé sans ton accord.")
     libelle(alertes, "Une alerte ne part que si le souci dure une dizaine de secondes, et jamais deux fois de suite pour la même chose.",
             9, GRIS, largeur=860).pack(fill="x", pady=(10, 0))
 
@@ -5238,7 +5347,7 @@ def page_reglages(self, cadre):
 @methode
 def sauver_reglages(self):
     nouveaux = {}
-    limites = {"alerte_cpu": (50, 105), "alerte_gpu": (50, 100), "alerte_disque": (50, 99)}
+    limites = {"alerte_cpu": (50, 105), "alerte_gpu": (50, 100), "alerte_disque": (50, 99), "seuil_place": (1, 500)}
     for cle, (sorte, w) in self.champs_reglages.items():
         if sorte == "oui_non":
             nouveaux[cle] = w.get()
