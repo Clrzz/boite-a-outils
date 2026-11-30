@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.3.2"
+VERSION = "3.4.0"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -87,6 +87,7 @@ REGLAGES_DEFAUT = {
     "mini_fenetre": False,       # petite fenêtre toujours visible avec les températures
     "mini_pos": None,
     "mini_en_jeu": True,         # la mini-fenêtre s'ouvre toute seule pendant une partie
+    "ping_mini": True,           # le ping (et d'où vient le lag) dans la mini-fenêtre
 }
 REGLAGES = dict(REGLAGES_DEFAUT)
 
@@ -2134,6 +2135,12 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.4.0", "Best-of Medal et ping en jeu", [
+        "Jeux > Best-of : un montage des 10 dernières secondes de tes clips Medal, en paysage ou en vertical (TikTok, Shorts)",
+        "Tu décoches les clips pris sans faire exprès, ils restent décochés la fois suivante",
+        "La mini-fenêtre affiche ton ping, et quand ça lague elle dit d'où ça vient : « LAG BOX » (câble, Wi-Fi, PC) ou « LAG LIGNE » (SFR)",
+        "Les pics de lag sont notés dans lag.txt (dossier des données). Le ping se coupe dans Réglages > Jeux",
+    ]),
     ("3.3.0", "Un design plus net", [
         "Fonds gris graphite, et la couleur seulement là où elle veut dire quelque chose : CPU en cyan, GPU en rose, état en vert, orange ou rouge",
         "Des pictos fins à la place des émojis, des titres écrits normalement (plus de MAJUSCULES espacées)",
@@ -2601,14 +2608,18 @@ class BoiteAOutils:
         dedans.pack(padx=1, pady=1)
         self.mini_valeurs = {}
         self.mini_blocs = {}
+        self.mini_noms = {}
         for cle, nom, couleur in (("cpu", "CPU", CYAN), ("gpu", "GPU", ROSE), ("charge", "CHARGE", ROSE),
-                                  ("vram", "VRAM", ROSE), ("ram", "RAM", VIOLET), ("partie", "PARTIE", VERT)):
+                                  ("vram", "VRAM", ROSE), ("ram", "RAM", VIOLET), ("ping", "PING", VERT),
+                                  ("partie", "PARTIE", VERT)):
             bloc = self.mini_blocs[cle] = tk.Frame(dedans, bg=FOND)
             bloc.pack(side="left", padx=7)
-            tk.Label(bloc, text=nom, bg=FOND, fg=GRIS, font=police(7, True)).pack()
+            self.mini_noms[cle] = tk.Label(bloc, text=nom, bg=FOND, fg=GRIS, font=police(7, True))
+            self.mini_noms[cle].pack()
             self.mini_valeurs[cle] = tk.Label(bloc, text="--", bg=FOND, fg=couleur, font=police(14, True),
-                                              width=5 if cle in ("vram", "partie") else 4)
+                                              width=5 if cle in ("vram", "partie", "ping") else 4)
             self.mini_valeurs[cle].pack()
+
         position = REGLAGES.get("mini_pos")
         f.update_idletasks()
         if not (isinstance(position, list) and len(position) == 2):
@@ -2671,6 +2682,17 @@ class BoiteAOutils:
         self.mini_valeurs["ram"].config(text=f"{ram[0] / ram[1] * 100:.0f}%" if ram else "--")
         self.mini_valeurs["charge"].config(text=f"{gpu[1]:.0f}%" if gpu else "--")
         self.mini_valeurs["vram"].config(text=f"{gpu[2] / 1024:.1f}G".replace(".", ",") if gpu and gpu[2] else "--")
+        bloc_ping = self.mini_blocs["ping"]
+        if REGLAGES.get("ping_mini", True):
+            self.demarrer_ping()
+            if not bloc_ping.winfo_manager():
+                partie_affichee = self.mini_blocs["partie"].winfo_manager()
+                bloc_ping.pack(side="left", padx=7, **({"before": self.mini_blocs["partie"]} if partie_affichee else {}))
+            valeur, nom, couleur, couleur_nom = etat_ping(getattr(self, "pings", None))
+            self.mini_valeurs["ping"].config(text=valeur, fg=couleur)
+            self.mini_noms["ping"].config(text=nom, fg=couleur_nom)
+        elif bloc_ping.winfo_manager():
+            bloc_ping.pack_forget()
         partie = getattr(self, "partie", None)
         bloc = self.mini_blocs["partie"]
         if partie:
@@ -4308,6 +4330,10 @@ def page_jeux(self, cadre):
     self.liste_sessions.pack(fill="both", expand=True)
     self.info_sessions = libelle(sessions, "", 9, GRIS)
     self.info_sessions.pack(fill="x", pady=(6, 0))
+    # ----- Best-of -----
+    self.onglet_best_of(onglets.ajouter("Best-of"))
+    onglets.quand_change = lambda nom: nom == "Best-of" and not self.bestof_charge and self.charger_clips()
+
     self.afficher_sessions()
     self.charger_jeux()
     self.racine.after(1500, self.suivre_jeu)
@@ -4574,6 +4600,392 @@ def afficher_temps(self):
         c.create_text(x + pas / 2, 119, text=noms_jours[time.strptime(jour, "%Y-%m-%d").tm_wday], fill=ETEINT, font=police(9))
         if sec >= 60:
             c.create_text(x + pas / 2, 97 - haut, text=duree_lisible(sec), fill=TEXTE, font=police(8))
+
+
+# =============================================================
+#  📶 PING  -  dans la mini-fenêtre : le lag vient-il de la box ou de la ligne ?
+# =============================================================
+
+import socket
+
+PING_PIC = 100            # ms : au-dessus, c'est un pic de lag
+FICHIER_LAG = DOSSIER_APPLI / "lag.txt"
+
+
+def adresse_box(defaut="192.168.1.1"):
+    """L'adresse de la box (passerelle par défaut), demandée à Windows ; sinon celle des box SFR."""
+    try:
+        sortie = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "(Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1).NextHop"],
+            capture_output=True, text=True, timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
+        socket.inet_aton(sortie)
+        return sortie
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return defaut
+
+
+def mesurer_ping(hote, port, delai=1.0):
+    """Temps (ms) pour ouvrir une connexion, ou None sans réponse. Pas besoin d'être admin."""
+    debut = time.perf_counter()
+    try:
+        with socket.create_connection((hote, port), timeout=delai):
+            pass
+    except OSError:
+        return None
+    return (time.perf_counter() - debut) * 1000
+
+
+def etat_ping(pings, fenetre=30):
+    """Ce qu'affiche la mini-fenêtre : (valeur, nom du bloc, couleur de la valeur, couleur du nom)."""
+    if not pings or not pings["Internet"]:
+        return "--", "PING", GRIS, GRIS
+    net, box = list(pings["Internet"])[-fenetre:], list(pings["Box"])[-fenetre:]
+    actuel = net[-1]
+    valeur = "×" if actuel is None else f"{actuel:.0f}ms"
+    couleur = ROUGE if actuel is None or actuel > PING_PIC else (ORANGE if actuel > 60 else VERT)
+
+    def mauvais(valeurs):
+        return sum(1 for v in valeurs if v is None or v > PING_PIC)
+    box_muette = len(box) >= 10 and all(v is None for v in box)   # box qui ne répond pas : on l'ignore
+    m_net, m_box = mauvais(net), (0 if box_muette else mauvais(box))
+    if m_net == 0 and m_box == 0:
+        return valeur, "PING", couleur, GRIS
+    if m_box >= max(1, m_net // 2):
+        return valeur, "LAG BOX", couleur, ROUGE
+    return valeur, "LAG LIGNE", couleur, ROUGE
+
+
+@methode
+def demarrer_ping(self):
+    """Un fil en arrière-plan mesure chaque seconde, seulement quand la mini-fenêtre est affichée."""
+    if getattr(self, "pings", None) is not None:
+        return
+    self.pings = {"Box": deque(maxlen=60), "Internet": deque(maxlen=60)}
+
+    def noter_pic(nom, v):
+        try:
+            if FICHIER_LAG.exists() and FICHIER_LAG.stat().st_size > 500_000:
+                FICHIER_LAG.replace(FICHIER_LAG.with_name("lag.ancien.txt"))
+            with open(FICHIER_LAG, "a", encoding="utf-8") as f:
+                quoi = "pas de réponse" if v is None else f"{v:.0f} ms"
+                jeu = getattr(self, "jeu_actuel", None)
+                f.write(time.strftime("%d/%m %H:%M:%S") + f"  {nom} : {quoi}" + (f"  ({jeu})" if jeu else "") + "\n")
+        except OSError:
+            pass
+
+    def boucle():
+        cibles = (("Box", adresse_box(), 80), ("Internet", "1.1.1.1", 443))
+        while True:
+            if not self.mini or not REGLAGES.get("ping_mini", True):
+                for d in self.pings.values():
+                    d.clear()
+                time.sleep(2)
+                continue
+            debut = time.time()
+            for nom, hote, port in cibles:
+                v = mesurer_ping(hote, port)
+                self.pings[nom].append(v)
+                if v is None or v > PING_PIC:
+                    noter_pic(nom, v)
+            time.sleep(max(0.2, 1 - (time.time() - debut)))
+    threading.Thread(target=boucle, daemon=True).start()
+
+
+# =============================================================
+#  🎬 BEST-OF  -  les dernières secondes de tes clips Medal, bout à bout
+# =============================================================
+
+BESTOF_SECONDES = 10      # Medal enregistre ce qui vient de se passer : le meilleur est à la fin
+FICHIER_ECARTES = DOSSIER_APPLI / "bestof_ecartes.json"
+SANS_FENETRE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def trouver_ffmpeg():
+    """ffmpeg fait le travail vidéo. S'il manque, on l'installe une fois avec pip (imageio-ffmpeg, ~30 Mo)."""
+    try:
+        import imageio_ffmpeg
+    except ImportError:
+        if not installer_paquets("imageio-ffmpeg"):
+            raise RuntimeError("Installation de ffmpeg ratée. Dans PowerShell : python -m pip install imageio-ffmpeg")
+        import imageio_ffmpeg
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def infos_clip(ffmpeg, clip):
+    """Durée (en secondes) et présence de son, lues dans ce qu'ffmpeg raconte sur le fichier."""
+    sortie = subprocess.run([ffmpeg, "-hide_banner", "-i", str(clip)], capture_output=True, text=True,
+                            errors="replace", creationflags=SANS_FENETRE).stderr
+    h, m, s = re.search(r"Duration: (\d+):(\d+):([\d.]+)", sortie).groups()
+    return int(h) * 3600 + int(m) * 60 + float(s), "Audio:" in sortie
+
+
+def lister_clips(dossier, jours):
+    limite = time.time() - jours * 86400
+    clips = []
+    for p in Path(dossier).rglob("*.mp4"):
+        try:
+            if "BestOf" not in p.parts and p.stat().st_mtime >= limite:
+                clips.append(p)
+        except OSError:
+            pass
+    return sorted(clips, key=lambda p: p.stat().st_mtime)
+
+
+def miniature_clip(ffmpeg, clip, sortie):
+    """Une petite image prise 3 secondes avant la fin (le moment qui ira dans le best-of). Renvoie la durée."""
+    duree, _ = infos_clip(ffmpeg, clip)
+    subprocess.run([ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, duree - 3):.2f}",
+                    "-i", str(clip), "-frames:v", "1", "-vf", "scale=144:-2", str(sortie)],
+                   check=True, creationflags=SANS_FENETRE)
+    return duree
+
+
+def preparer_morceau(ffmpeg, clip, sortie, vertical):
+    """Coupe la fin du clip et le met au format commun (taille, images/s, son)."""
+    duree, a_du_son = infos_clip(ffmpeg, clip)
+    debut, longueur = max(0.0, duree - BESTOF_SECONDES), min(BESTOF_SECONDES, duree)
+    if vertical:   # 1080x1920 : le clip au milieu, une version floue derrière pour remplir
+        image = ("[0:v]split[a][b];[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20[fond];"
+                 "[b]scale=1080:-2[devant];[fond][devant]overlay=(W-w)/2:(H-h)/2,fps=30,format=yuv420p,setsar=1[v]")
+    else:
+        image = ("[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,"
+                 "fps=30,format=yuv420p,setsar=1[v]")
+    son = ("[0:a]aresample=48000,aformat=channel_layouts=stereo[s0];[1:a][s0]amix=inputs=2:duration=first:normalize=0[s]"
+           if a_du_son else "[1:a]anull[s]")   # un silence de base pour que tous les morceaux aient du son
+    subprocess.run([ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                    "-ss", f"{debut:.2f}", "-t", f"{longueur:.2f}", "-i", str(clip),
+                    "-f", "lavfi", "-t", f"{longueur:.2f}", "-i", "anullsrc=r=48000:cl=stereo",
+                    "-filter_complex", image + ";" + son, "-map", "[v]", "-map", "[s]",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k",
+                    str(sortie)], check=True, creationflags=SANS_FENETRE)
+
+
+def fabriquer_best_of(ffmpeg, clips, dossier, vertical, avancer):
+    """Assemble les clips choisis. Renvoie (fichier final, nombre de clips utilisés)."""
+    import tempfile
+    rangement = Path(dossier) / "BestOf"
+    rangement.mkdir(parents=True, exist_ok=True)
+    nom = f"best-of-{time.strftime('%Y-%m-%d')}{'-vertical' if vertical else ''}"
+    final = rangement / f"{nom}.mp4"
+    if final.exists():
+        final = rangement / f"{nom}-{time.strftime('%Hh%M')}.mp4"
+    with tempfile.TemporaryDirectory() as tmp:
+        morceaux = []
+        for i, clip in enumerate(clips, 1):
+            avancer(f"Clip {i} sur {len(clips)} : {clip.name}")
+            morceau = Path(tmp) / f"{i:04d}.mp4"
+            try:
+                preparer_morceau(ffmpeg, clip, morceau, vertical)
+                morceaux.append(morceau)
+            except (subprocess.CalledProcessError, AttributeError, OSError):
+                pass   # clip abîmé ou illisible : on le saute
+        if not morceaux:
+            raise RuntimeError("Aucun clip n'a pu être lu")
+        liste = Path(tmp) / "liste.txt"
+        liste.write_text("".join(f"file '{m.as_posix()}'\n" for m in morceaux), encoding="utf-8")
+        avancer("Assemblage final…")
+        subprocess.run([ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
+                        "-i", str(liste), "-c", "copy", "-movflags", "+faststart", str(final)],
+                       check=True, creationflags=SANS_FENETRE)
+    return final, len(morceaux)
+
+
+@methode
+def onglet_best_of(self, page):
+    self.bestof_lignes, self.bestof_images, self.bestof_charge = [], [], False
+    self.bestof_file = queue.Queue()   # ce que les travaux de fond demandent d'afficher
+    libelle(page, "Best-of de tes clips Medal", 13, TEXTE, True).pack(fill="x")
+    libelle(page, f"Les {BESTOF_SECONDES} dernières secondes de chaque clip coché, mises bout à bout. Décoche les clips pris sans "
+                  "faire exprès : ils resteront décochés la prochaine fois. Tes clips ne sont jamais modifiés.",
+            9, GRIS, largeur=860).pack(fill="x", pady=(2, 10))
+    options = tk.Frame(page, bg=CARTE)
+    options.pack(fill="x")
+    libelle(options, "Clips des", 10, GRIS).pack(side="left")
+    self.bestof_jours = ttk.Combobox(options, values=["1", "3", "7", "14", "30"], width=4, state="readonly")
+    self.bestof_jours.set("7")
+    self.bestof_jours.pack(side="left", padx=6)
+    self.bestof_jours.bind("<<ComboboxSelected>>", lambda e: self.charger_clips())
+    libelle(options, "derniers jours", 10, GRIS).pack(side="left")
+    self.bestof_vertical = Interrupteur(options, False)
+    self.bestof_vertical.pack(side="left", padx=(24, 6))
+    libelle(options, "Format vertical (TikTok, Shorts)", 10, TEXTE).pack(side="left")
+    Bouton(options, "🔄 Actualiser", self.charger_clips, petit=True).pack(side="right")
+
+    cadre = tk.Frame(page, bg=FOND, highlightthickness=1, highlightbackground=BORD)
+    cadre.pack(fill="both", expand=True, pady=10)
+    self.bestof_toile = tk.Canvas(cadre, bg=FOND, highlightthickness=0, height=300)
+    defile = ttk.Scrollbar(cadre, orient="vertical", command=self.bestof_toile.yview)
+    self.bestof_toile.configure(yscrollcommand=defile.set)
+    defile.pack(side="right", fill="y")
+    self.bestof_toile.pack(side="left", fill="both", expand=True)
+    self.bestof_liste = tk.Frame(self.bestof_toile, bg=FOND)
+    fenetre_liste = self.bestof_toile.create_window(0, 0, window=self.bestof_liste, anchor="nw")
+    self.bestof_toile.bind("<Configure>", lambda e: self.bestof_toile.itemconfigure(fenetre_liste, width=e.width), add="+")
+    self.bestof_liste.bind("<Configure>", lambda e: self.bestof_toile.configure(scrollregion=self.bestof_toile.bbox("all")))
+    self.bestof_toile.bind("<Enter>", lambda e: self.bestof_toile.bind_all(
+        "<MouseWheel>", lambda ev: self.bestof_toile.yview_scroll(-ev.delta // 120, "units")))
+    self.bestof_toile.bind("<Leave>", lambda e: self.bestof_toile.unbind_all("<MouseWheel>"))
+
+    bas = tk.Frame(page, bg=CARTE)
+    bas.pack(fill="x")
+    self.btn_bestof = Bouton(bas, "🚀 Créer le best-of", self.creer_best_of, "principal")
+    self.btn_bestof.pack(side="left")
+    Bouton(bas, "📂 Ouvrir le dossier", self.ouvrir_dossier_bestof).pack(side="left", padx=8)
+    self.bestof_compte = libelle(bas, "", 10, GRIS)
+    self.bestof_compte.pack(side="left", padx=8)
+    self.bestof_info = libelle(page, "", 10, GRIS, largeur=860)
+    self.bestof_info.pack(fill="x", pady=(8, 0))
+    self.relever_best_of()
+
+
+@methode
+def relever_best_of(self):
+    """Exécute dans la fenêtre ce que les travaux de fond ont posté (miniatures, avancement)."""
+    try:
+        while True:
+            self.bestof_file.get_nowait()()
+    except queue.Empty:
+        pass
+    except Exception as e:
+        journal(f"best-of : {e!r}")
+    self.racine.after(200, self.relever_best_of)
+
+
+@methode
+def compter_clips(self):
+    coches = sum(v.get() for _, v, _ in self.bestof_lignes)
+    self.bestof_compte.config(text=f"{coches} clip{'s' if coches > 1 else ''} coché{'s' if coches > 1 else ''} "
+                                   f"sur {len(self.bestof_lignes)}" if self.bestof_lignes else "")
+    self.btn_bestof.activer(coches > 0)
+
+
+@methode
+def charger_clips(self):
+    self.bestof_charge = True
+    for w in self.bestof_liste.winfo_children():
+        w.destroy()
+    self.bestof_lignes, self.bestof_images = [], []
+    self.bestof_generation = getattr(self, "bestof_generation", 0) + 1
+    generation = self.bestof_generation
+    self.compter_clips()
+    self.bestof_info.config(text=f"Je cherche tes clips dans {DOSSIER_MEDAL}…", fg=GRIS)
+    jours = int(self.bestof_jours.get())
+
+    def ensuite(clips):
+        if generation != self.bestof_generation:
+            return
+        if isinstance(clips, Exception) or not clips:
+            self.bestof_info.config(text=f"Aucun clip de moins de {jours} jours dans {DOSSIER_MEDAL}. "
+                                         "Le dossier se change dans Réglages > Général.", fg=GRIS)
+            return
+        ecartes = set(charger_json(FICHIER_ECARTES, []))
+        jours_fr = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."]
+        cases = []
+        for clip in clips:
+            garde = tk.BooleanVar(value=clip.name not in ecartes)
+            ligne = tk.Frame(self.bestof_liste, bg=FOND, pady=4, padx=8)
+            ligne.pack(fill="x")
+            image = tk.Label(ligne, text="…", bg=CARTE, fg=GRIS, width=18, height=5)
+            t = time.localtime(clip.stat().st_mtime)
+            date = jours_fr[t.tm_wday] + time.strftime(" %d/%m %H:%M", t)
+            texte = libelle(ligne, f"{clip.parent.name}\n{date}", 10, TEXTE if garde.get() else GRIS, fond=FOND)
+            case = tk.Checkbutton(ligne, variable=garde, bg=FOND, activebackground=FOND, selectcolor=TEXTE,
+                                  command=lambda tx=texte, v=garde: (tx.config(fg=TEXTE if v.get() else GRIS), self.compter_clips()))
+            case.pack(side="left")
+            image.pack(side="left", padx=(4, 12))
+            texte.pack(side="left", fill="x", expand=True)
+            Bouton(ligne, "Voir", lambda c=clip: os.startfile(c), petit=True).pack(side="right", padx=(0, 8))
+            self.bestof_lignes.append((clip, garde, texte))
+            cases.append((clip, image, texte, date))
+        self.compter_clips()
+        self.bestof_info.config(text="Décoche les clips ratés, puis clique sur « Créer le best-of ».", fg=GRIS)
+        threading.Thread(target=self.faire_miniatures, args=(cases, generation), daemon=True).start()
+    self.en_fond(lambda: lister_clips(DOSSIER_MEDAL, jours), ensuite)
+
+
+@methode
+def faire_miniatures(self, cases, generation):
+    """En arrière-plan : une image par clip, postée une par une à la fenêtre."""
+    import tempfile
+    try:
+        if not getattr(self, "ffmpeg", None):
+            self.bestof_file.put(lambda: self.bestof_info.config(
+                text="Première fois : j'installe ffmpeg (environ 30 Mo), ça prend une minute…", fg=GRIS))
+            self.ffmpeg = trouver_ffmpeg()
+            self.bestof_file.put(lambda: self.bestof_info.config(
+                text="Décoche les clips ratés, puis clique sur « Créer le best-of ».", fg=GRIS))
+    except Exception as e:
+        self.bestof_file.put(lambda e=e: self.bestof_info.config(text=str(e), fg=ROUGE))
+        return
+    if not hasattr(self, "bestof_tmp"):
+        self.bestof_tmp = tempfile.mkdtemp(prefix="bestof_")
+    for i, (clip, image, texte, date) in enumerate(cases):
+        if generation != self.bestof_generation:
+            return
+        png = Path(self.bestof_tmp) / f"{generation}_{i}.png"
+        try:
+            duree = miniature_clip(self.ffmpeg, clip, png)
+        except (subprocess.CalledProcessError, AttributeError, OSError):
+            continue
+
+        def montrer(png=png, image=image, texte=texte, clip=clip, date=date, duree=duree):
+            if generation != self.bestof_generation:
+                return
+            photo = tk.PhotoImage(file=str(png))
+            self.bestof_images.append(photo)
+            image.config(image=photo, width=photo.width(), height=photo.height(), text="")
+            texte.config(text=f"{clip.parent.name}\n{date} · {duree:.0f} s")
+        self.bestof_file.put(montrer)
+
+
+@methode
+def creer_best_of(self):
+    choisis = [c for c, v, _ in self.bestof_lignes if v.get()]
+    if not choisis:
+        return
+    ecartes = set(charger_json(FICHIER_ECARTES, []))
+    for c, v, _ in self.bestof_lignes:
+        (ecartes.discard if v.get() else ecartes.add)(c.name)
+    ecrire_json(FICHIER_ECARTES, sorted(ecartes)[-500:])
+    self.btn_bestof.activer(False)
+    vertical = self.bestof_vertical.get()
+
+    def avancer(texte):
+        self.bestof_file.put(lambda: self.bestof_info.config(text=texte, fg=GRIS))
+
+    def travail():
+        ffmpeg = getattr(self, "ffmpeg", None) or trouver_ffmpeg()
+        self.ffmpeg = ffmpeg
+        return fabriquer_best_of(ffmpeg, choisis, DOSSIER_MEDAL, vertical, avancer)
+
+    def ensuite(res):
+        try:   # d'abord afficher les messages d'avancement encore en attente, pour qu'ils n'écrasent pas le résultat
+            while True:
+                self.bestof_file.get_nowait()()
+        except queue.Empty:
+            pass
+        self.compter_clips()
+        if isinstance(res, Exception):
+            self.bestof_info.config(text=f"Oups : {res}", fg=ROUGE)
+            return
+        final, nb = res
+        self.bestof_dernier = final
+        self.bestof_info.config(text=f"✓ Best-of prêt ({nb} clips) : {final}", fg=VERT)
+        self.notifier("Best-of prêt", f"{nb} clips assemblés dans {final.name}", "info",
+                      self.ouvrir_dossier_bestof, cle=f"best-of {final}")
+    self.en_fond(travail, ensuite)
+
+
+@methode
+def ouvrir_dossier_bestof(self):
+    dossier = DOSSIER_MEDAL / "BestOf"
+    try:
+        dossier.mkdir(parents=True, exist_ok=True)
+        os.startfile(dossier)
+    except (OSError, AttributeError):
+        pass
 
 
 # =============================================================
@@ -5301,6 +5713,9 @@ def page_reglages(self, cadre):
     petit_titre(jeux, "Mini-fenêtre").pack(fill="x", pady=(14, 2))
     ligne(jeux, "mini_en_jeu", "oui_non", "Ouvrir la mini-fenêtre pendant les parties",
           "Températures, charge et VRAM de la carte graphique, durée de la partie. Elle se range toute seule à la fin.")
+    ligne(jeux, "ping_mini", "oui_non", "Afficher le ping dans la mini-fenêtre",
+          "Quand ça lague, elle dit d'où ça vient : « LAG BOX » (câble, Wi-Fi ou PC) ou « LAG LIGNE » (SFR). "
+          "Les pics sont notés dans lag.txt, dans le dossier des données.")
 
     micro_ = onglets.ajouter("Micro")
     barre_enregistrer(micro_)

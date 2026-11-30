@@ -1,6 +1,6 @@
 {
-  "version": "3.3.2",
+  "version": "3.4.0",
   "plugin": "1.4.7",
-  "notes": "Nouveau : une alerte quand tu peux libérer de la place (à partir de 10 Go, réglable dans Réglages > Alertes), et Entretien > Ranger > « Trier mes captures » qui range tes captures d'écran dans un dossier par jeu.",
-  "sha256": "8ce308e32fad244c53994de9d23de7cbb1979fb35cd7bc15443213651163e4ce"
+  "notes": "Nouveau : Jeux > Best-of fait un montage de tes clips Medal (tu décoches les ratés). La mini-fenêtre affiche ton ping et dit d'où vient le lag : « LAG BOX » ou « LAG LIGNE ».",
+  "sha256": "72fd402a79d011cf384f89193e4b51861f6610d6a01a7570a748102dbf80e219"
 }
