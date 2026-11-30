@@ -1,6 +1,6 @@
 {
-  "version": "3.4.0",
+  "version": "3.4.1",
   "plugin": "1.4.7",
-  "notes": "Nouveau : Jeux > Best-of fait un montage de tes clips Medal (tu décoches les ratés). La mini-fenêtre affiche ton ping et dit d'où vient le lag : « LAG BOX » ou « LAG LIGNE ».",
-  "sha256": "72fd402a79d011cf384f89193e4b51861f6610d6a01a7570a748102dbf80e219"
+  "notes": "La mini-fenêtre est plus petite et plus discrète. Clic droit dessus pour régler la transparence (jusqu'à « Fond invisible »), la taille, la disposition et les chiffres affichés. Elle se déplace partout, même sur ton 2e écran.",
+  "sha256": "5871b00b40960c28014766dccf232ea9ef9923526c489b4ed94576cc351d68d4"
 }

@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.4.0"
+VERSION = "3.4.1"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -88,6 +88,10 @@ REGLAGES_DEFAUT = {
     "mini_pos": None,
     "mini_en_jeu": True,         # la mini-fenêtre s'ouvre toute seule pendant une partie
     "ping_mini": True,           # le ping (et d'où vient le lag) dans la mini-fenêtre
+    "mini_opacite": "Discrète",  # Opaque, Normale, Discrète, Très discrète, Fond invisible
+    "mini_taille": "Petite",     # Petite ou Normale
+    "mini_sens": "En ligne",     # En ligne ou En colonne
+    "mini_caches": [],           # chiffres masqués : cpu, gpu, charge, vram, ram, ping, partie
 }
 REGLAGES = dict(REGLAGES_DEFAUT)
 
@@ -2135,6 +2139,11 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.4.1", "Une mini-fenêtre plus discrète", [
+        "Plus petite et plus transparente par défaut. Elle redevient bien visible quand la souris passe dessus",
+        "Clic droit dessus pour tout régler tout de suite : transparence (jusqu'à « Fond invisible », juste les chiffres), taille, en ligne ou en colonne, et les chiffres à afficher",
+        "Clic gauche maintenu pour la déplacer où tu veux, y compris sur ton deuxième écran",
+    ]),
     ("3.4.0", "Best-of Medal et ping en jeu", [
         "Jeux > Best-of : un montage des 10 dernières secondes de tes clips Medal, en paysage ou en vertical (TikTok, Shorts)",
         "Tu décoches les clips pris sans faire exprès, ils restent décochés la fois suivante",
@@ -2180,6 +2189,26 @@ FICHIER_HISTORIQUE = DOSSIER_APPLI / "historique.json"
 FICHIER_SESSIONS = DOSSIER_APPLI / "sessions.json"
 PERIODES = {"10 min": (600, 2), "1 h": (3600, 12), "24 h": (86400, 288)}   # nom -> (durée, secondes par point)
 ORDRE_NIVEAUX = {"alerte": 0, "attention": 1, "info": 2}
+
+
+MINI_BLOCS = (("cpu", "CPU", CYAN), ("gpu", "GPU", ROSE), ("charge", "CHARGE", ROSE), ("vram", "VRAM", ROSE),
+              ("ram", "RAM", VIOLET), ("ping", "PING", VERT), ("partie", "PARTIE", VERT))
+MINI_NOMS_LONGS = {"cpu": "Température du processeur", "gpu": "Température de la carte graphique",
+                   "charge": "Charge de la carte graphique", "vram": "Mémoire vidéo (VRAM)", "ram": "Mémoire (RAM)",
+                   "ping": "Ping et lag", "partie": "Durée de la partie (en jeu)"}
+MINI_OPACITES = {"Opaque": 1.0, "Normale": 0.9, "Discrète": 0.7, "Très discrète": 0.45, "Fond invisible": 0.85}
+
+
+def bornes_ecrans(fenetre):
+    """(gauche, haut, largeur, hauteur) de l'ensemble des écrans, pour pouvoir poser la mini-fenêtre sur le 2e écran."""
+    try:
+        m = ctypes.windll.user32.GetSystemMetrics   # 76 à 79 : le « bureau virtuel » qui englobe tous les écrans
+        largeur, hauteur = m(78), m(79)
+        if largeur > 0 and hauteur > 0:
+            return m(76), m(77), largeur, hauteur
+    except (AttributeError, OSError):
+        pass
+    return 0, 0, fenetre.winfo_screenwidth(), fenetre.winfo_screenheight()
 
 
 class BoiteAOutils:
@@ -2593,39 +2622,43 @@ class BoiteAOutils:
             self.ouvrir_mini()
 
     def ouvrir_mini(self, retenir=True):
-        """retenir=False : ouverture automatique en jeu, sans changer le choix enregistré."""
+        """retenir=False : ouverture automatique en jeu, sans changer le choix enregistré.
+        Clic gauche maintenu : la déplacer (n'importe où, même sur le 2e écran). Clic droit : la régler."""
         if self.mini:
             return
+        opacite = MINI_OPACITES.get(REGLAGES.get("mini_opacite"), MINI_OPACITES["Discrète"])
+        petite = REGLAGES.get("mini_taille", "Petite") == "Petite"
+        invisible = REGLAGES.get("mini_opacite") == "Fond invisible"
+        fond = "#010203" if invisible else FOND   # en « Fond invisible », cette couleur devient transparente
         f = self.mini = tk.Toplevel(self.racine)
         f.overrideredirect(True)          # pas de barre de titre
         f.attributes("-topmost", True)    # toujours au-dessus des autres fenêtres
         try:
-            f.attributes("-alpha", 0.94)
+            f.attributes("-alpha", opacite)
+            if invisible:
+                f.attributes("-transparentcolor", fond)
         except tk.TclError:
             pass
-        f.configure(bg=BORD)
-        dedans = tk.Frame(f, bg=FOND, padx=12, pady=7)
-        dedans.pack(padx=1, pady=1)
-        self.mini_valeurs = {}
-        self.mini_blocs = {}
-        self.mini_noms = {}
-        for cle, nom, couleur in (("cpu", "CPU", CYAN), ("gpu", "GPU", ROSE), ("charge", "CHARGE", ROSE),
-                                  ("vram", "VRAM", ROSE), ("ram", "RAM", VIOLET), ("ping", "PING", VERT),
-                                  ("partie", "PARTIE", VERT)):
-            bloc = self.mini_blocs[cle] = tk.Frame(dedans, bg=FOND)
-            bloc.pack(side="left", padx=7)
-            self.mini_noms[cle] = tk.Label(bloc, text=nom, bg=FOND, fg=GRIS, font=police(7, True))
+        f.configure(bg=fond if invisible or petite else BORD)
+        dedans = tk.Frame(f, bg=fond, padx=6 if petite else 12, pady=3 if petite else 7)
+        dedans.pack(padx=0 if invisible or petite else 1, pady=0 if invisible or petite else 1)
+        self.mini_dedans = dedans
+        self.mini_valeurs, self.mini_blocs, self.mini_noms, self.mini_ordre = {}, {}, {}, None
+        for cle, nom, couleur in MINI_BLOCS:
+            bloc = self.mini_blocs[cle] = tk.Frame(dedans, bg=fond)
+            self.mini_noms[cle] = tk.Label(bloc, text=nom, bg=fond, fg=GRIS, font=police(6 if petite else 7, True))
             self.mini_noms[cle].pack()
-            self.mini_valeurs[cle] = tk.Label(bloc, text="--", bg=FOND, fg=couleur, font=police(14, True),
+            self.mini_valeurs[cle] = tk.Label(bloc, text="--", bg=fond, fg=couleur, font=police(10 if petite else 14, True),
                                               width=5 if cle in ("vram", "partie", "ping") else 4)
             self.mini_valeurs[cle].pack()
-
-        position = REGLAGES.get("mini_pos")
+        self.placer_blocs_mini()
         f.update_idletasks()
+        gauche, haut, largeur, hauteur = bornes_ecrans(f)
+        position = REGLAGES.get("mini_pos")
         if not (isinstance(position, list) and len(position) == 2):
             position = [f.winfo_screenwidth() - f.winfo_reqwidth() - 30, 30]
-        x = max(0, min(int(position[0]), f.winfo_screenwidth() - 60))
-        y = max(0, min(int(position[1]), f.winfo_screenheight() - 40))
+        x = max(gauche, min(int(position[0]), gauche + largeur - 40))
+        y = max(haut, min(int(position[1]), haut + hauteur - 30))
         f.geometry(f"+{x}+{y}")
         prise = {}
 
@@ -2640,25 +2673,104 @@ class BoiteAOutils:
             REGLAGES["mini_pos"] = [f.winfo_x(), f.winfo_y()]
             enregistrer_reglages()
 
-        def menu(evt):
-            m = tk.Menu(f, tearoff=0, bg=CARTE, fg=TEXTE, activebackground=ACCENT, activeforeground=FOND)
-            m.add_command(label="Ouvrir la boîte à outils", command=self.montrer)
-            m.add_command(label="Couper / réactiver le micro", command=self.basculer_micro)
-            m.add_separator()
-            m.add_command(label="Fermer la mini-fenêtre", command=lambda: self.fermer_mini(retenir=not self.mini_auto))
-            m.tk_popup(evt.x_root, evt.y_root)
+        def survol(dessus):
+            try:   # plus visible quand la souris est dessus, discrète le reste du temps
+                f.attributes("-alpha", max(opacite, 0.95) if dessus else opacite)
+            except tk.TclError:
+                pass
+
         for w in [f, dedans] + [e for b in dedans.winfo_children() for e in [b] + b.winfo_children()]:
             w.bind("<Button-1>", attraper)
             w.bind("<B1-Motion>", glisser)
             w.bind("<ButtonRelease-1>", lacher)
             w.bind("<Double-Button-1>", lambda e: self.montrer())
-            w.bind("<Button-3>", menu)
+            w.bind("<Button-3>", self.menu_mini)
+        f.bind("<Enter>", lambda e: survol(True))
+        f.bind("<Leave>", lambda e: survol(False))
         if retenir and not REGLAGES.get("mini_fenetre"):
             REGLAGES["mini_fenetre"] = True
             enregistrer_reglages()
         self.mini_auto = not retenir
         self.maj_mini()
         self.maj_actions_rapides()
+
+    def menu_mini(self, evt):
+        """Clic droit sur la mini-fenêtre : tout se règle d'ici, et ça s'applique tout de suite."""
+        m = tk.Menu(self.mini, tearoff=0, bg=CARTE, fg=TEXTE, activebackground=ACCENT, activeforeground=FOND,
+                    selectcolor=TEXTE)
+        self.mini_choix = {}   # Tk oublie les cases si on ne garde pas leurs variables quelque part
+
+        def sous_menu(titre, cle, options, defaut):
+            sm = tk.Menu(m, tearoff=0, bg=CARTE, fg=TEXTE, activebackground=ACCENT, activeforeground=FOND, selectcolor=TEXTE)
+            var = self.mini_choix[cle] = tk.StringVar(value=REGLAGES.get(cle, defaut))
+            for o in options:
+                sm.add_radiobutton(label=o, variable=var, value=o, command=lambda c=cle, v=var: self.regler_mini(c, v.get()))
+            m.add_cascade(label=titre, menu=sm)
+
+        sous_menu("Transparence", "mini_opacite", list(MINI_OPACITES), "Discrète")
+        sous_menu("Taille", "mini_taille", ["Petite", "Normale"], "Petite")
+        sous_menu("Disposition", "mini_sens", ["En ligne", "En colonne"], "En ligne")
+        affiches = tk.Menu(m, tearoff=0, bg=CARTE, fg=TEXTE, activebackground=ACCENT, activeforeground=FOND, selectcolor=TEXTE)
+        caches = set(REGLAGES.get("mini_caches") or [])
+        for cle, nom, _ in MINI_BLOCS:
+            visible = REGLAGES.get("ping_mini", True) if cle == "ping" else cle not in caches
+            var = self.mini_choix["bloc " + cle] = tk.BooleanVar(value=visible)
+            affiches.add_checkbutton(label=MINI_NOMS_LONGS.get(cle, nom), variable=var,
+                                     command=lambda c=cle, v=var: self.afficher_bloc_mini(c, v.get()))
+        m.add_cascade(label="Chiffres affichés", menu=affiches)
+        m.add_separator()
+        m.add_command(label="Ouvrir la boîte à outils", command=self.montrer)
+        m.add_command(label="Couper / réactiver le micro", command=self.basculer_micro)
+        m.add_separator()
+        m.add_command(label="Fermer la mini-fenêtre", command=lambda: self.fermer_mini(retenir=not self.mini_auto))
+        m.tk_popup(evt.x_root, evt.y_root)
+
+    def regler_mini(self, cle, valeur):
+        REGLAGES[cle] = valeur
+        enregistrer_reglages()
+        self.refaire_mini()
+
+    def afficher_bloc_mini(self, cle, oui):
+        if cle == "ping":   # le ping a son propre réglage (aussi dans Réglages > Jeux)
+            REGLAGES["ping_mini"] = oui
+            enregistrer_reglages()
+            self.maj_mini()
+            return
+        caches = set(REGLAGES.get("mini_caches") or [])
+        (caches.discard if oui else caches.add)(cle)
+        REGLAGES["mini_caches"] = sorted(caches)
+        enregistrer_reglages()
+        self.maj_mini()
+
+    def refaire_mini(self):
+        """Redessine la mini-fenêtre avec les nouveaux réglages, au même endroit."""
+        if not self.mini:
+            return
+        auto = self.mini_auto
+        self.mini.destroy()
+        self.mini = None
+        self.ouvrir_mini(retenir=not auto)
+
+    def placer_blocs_mini(self):
+        """Montre les chiffres choisis, dans l'ordre, en ligne ou en colonne. Ne refait rien si rien n'a changé."""
+        caches = set(REGLAGES.get("mini_caches") or [])
+        if not REGLAGES.get("ping_mini", True):
+            caches.add("ping")
+        if not getattr(self, "partie", None):
+            caches.add("partie")
+        visibles = [cle for cle, _, _ in MINI_BLOCS if cle not in caches] or ["cpu"]   # jamais une fenêtre vide
+        if visibles == self.mini_ordre:
+            return
+        colonne = REGLAGES.get("mini_sens") == "En colonne"
+        petite = REGLAGES.get("mini_taille", "Petite") == "Petite"
+        for bloc in self.mini_blocs.values():
+            bloc.pack_forget()
+        for cle in visibles:
+            if colonne:
+                self.mini_blocs[cle].pack(side="top", pady=1 if petite else 3)
+            else:
+                self.mini_blocs[cle].pack(side="left", padx=4 if petite else 7)
+        self.mini_ordre = visibles
 
     def fermer_mini(self, retenir=True):
         if self.mini:
@@ -2682,26 +2794,16 @@ class BoiteAOutils:
         self.mini_valeurs["ram"].config(text=f"{ram[0] / ram[1] * 100:.0f}%" if ram else "--")
         self.mini_valeurs["charge"].config(text=f"{gpu[1]:.0f}%" if gpu else "--")
         self.mini_valeurs["vram"].config(text=f"{gpu[2] / 1024:.1f}G".replace(".", ",") if gpu and gpu[2] else "--")
-        bloc_ping = self.mini_blocs["ping"]
         if REGLAGES.get("ping_mini", True):
             self.demarrer_ping()
-            if not bloc_ping.winfo_manager():
-                partie_affichee = self.mini_blocs["partie"].winfo_manager()
-                bloc_ping.pack(side="left", padx=7, **({"before": self.mini_blocs["partie"]} if partie_affichee else {}))
             valeur, nom, couleur, couleur_nom = etat_ping(getattr(self, "pings", None))
             self.mini_valeurs["ping"].config(text=valeur, fg=couleur)
             self.mini_noms["ping"].config(text=nom, fg=couleur_nom)
-        elif bloc_ping.winfo_manager():
-            bloc_ping.pack_forget()
         partie = getattr(self, "partie", None)
-        bloc = self.mini_blocs["partie"]
         if partie:
             minutes = int(time.time() - partie["debut"]) // 60
             self.mini_valeurs["partie"].config(text=f"{minutes // 60}h{minutes % 60:02d}")
-            if not bloc.winfo_ismapped():
-                bloc.pack(side="left", padx=7)
-        elif bloc.winfo_ismapped():
-            bloc.pack_forget()
+        self.placer_blocs_mini()
 
     # ---------- icône près de l'horloge ----------
 
@@ -5713,6 +5815,8 @@ def page_reglages(self, cadre):
     petit_titre(jeux, "Mini-fenêtre").pack(fill="x", pady=(14, 2))
     ligne(jeux, "mini_en_jeu", "oui_non", "Ouvrir la mini-fenêtre pendant les parties",
           "Températures, charge et VRAM de la carte graphique, durée de la partie. Elle se range toute seule à la fin.")
+    libelle(jeux, "Pour la rendre plus ou moins visible, choisir les chiffres ou la mettre en colonne : clic droit sur la "
+                  "mini-fenêtre. Clic gauche maintenu pour la déplacer, même sur ton deuxième écran.", 9, GRIS, largeur=860).pack(fill="x", pady=(0, 6))
     ligne(jeux, "ping_mini", "oui_non", "Afficher le ping dans la mini-fenêtre",
           "Quand ça lague, elle dit d'où ça vient : « LAG BOX » (câble, Wi-Fi ou PC) ou « LAG LIGNE » (SFR). "
           "Les pics sont notés dans lag.txt, dans le dossier des données.")
