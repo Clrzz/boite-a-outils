@@ -92,6 +92,7 @@ REGLAGES_DEFAUT = {
     "mini_taille": "Petite",     # Petite ou Normale
     "mini_sens": "En ligne",     # En ligne ou En colonne
     "mini_caches": [],           # chiffres masqués : cpu, gpu, charge, vram, ram, ping, partie
+    "prix_kwh_centimes": 20,     # prix de l'électricité, pour le coût de chaque partie
 }
 REGLAGES = dict(REGLAGES_DEFAUT)
 
@@ -4422,11 +4423,13 @@ def page_jeux(self, cadre):
     # ----- Sessions -----
     sessions = onglets.ajouter("Sessions")
     libelle(sessions, "Tes dernières parties", 13, TEXTE, True).pack(fill="x")
-    libelle(sessions, "À la fin de chaque partie, la boîte à outils note sa durée et les températures les plus hautes atteintes. "
-                      "Pratique pour repérer un jeu qui fait trop chauffer le PC.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 8))
-    self.liste_sessions = ttk.Treeview(sessions, columns=("jeu", "quand", "duree", "cpu", "gpu"), show="headings", height=14, selectmode="none")
-    for col, titre, larg, ancre in (("jeu", "Jeu", 260, "w"), ("quand", "Quand", 160, "w"), ("duree", "Durée", 100, "e"),
-                                    ("cpu", "Processeur max", 130, "e"), ("gpu", "Carte graphique max", 150, "e")):
+    libelle(sessions, "À la fin de chaque partie, la boîte à outils note sa durée, les températures les plus hautes atteintes, "
+                      "et ce que la partie a coûté en électricité (estimé avec la consommation mesurée du processeur et de la carte "
+                      "graphique, sans l'écran). Le prix du kWh se règle dans Réglages > Jeux.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 8))
+    self.liste_sessions = ttk.Treeview(sessions, columns=("jeu", "quand", "duree", "cpu", "gpu", "cout"), show="headings", height=14, selectmode="none")
+    for col, titre, larg, ancre in (("jeu", "Jeu", 240, "w"), ("quand", "Quand", 150, "w"), ("duree", "Durée", 90, "e"),
+                                    ("cpu", "Processeur max", 120, "e"), ("gpu", "Carte graphique max", 140, "e"),
+                                    ("cout", "Électricité", 100, "e")):
         self.liste_sessions.heading(col, text=titre, anchor=ancre)
         self.liste_sessions.column(col, width=larg, anchor=ancre)
     self.liste_sessions.pack(fill="both", expand=True)
@@ -4584,7 +4587,7 @@ def suivre_jeu(self):
 
 @methode
 def debut_partie(self, jeu):
-    self.partie = {"jeu": jeu, "debut": time.time(), "cpu_max": 0, "gpu_max": 0}
+    self.partie = {"jeu": jeu, "debut": time.time(), "cpu_max": 0, "gpu_max": 0, "wh": 0.0, "releve": time.time()}
     if REGLAGES.get("mini_en_jeu", True) and not self.mini:
         self.ouvrir_mini(retenir=False)   # s'ouvre pour la partie, se range à la fin
     profil = REGLAGES.get("profil_en_jeu", "Jeu")
@@ -4602,6 +4605,12 @@ def noter_partie(self, cpu, gpu):
     if partie:
         partie["cpu_max"] = max(partie["cpu_max"], cpu or 0)
         partie["gpu_max"] = max(partie["gpu_max"], gpu or 0)
+        maintenant = time.time()
+        ecart = max(0, min(maintenant - partie.get("releve", maintenant), 10))   # entre 0 et 10 s (PC qui rame, heure changée)
+        partie["releve"] = maintenant
+        watts = watts_du_pc(getattr(self, "dernieres_mesures", None))
+        if watts:
+            partie["wh"] = partie.get("wh", 0.0) + watts * ecart / 3600
 
 
 @methode
@@ -4620,15 +4629,46 @@ def fin_partie(self):
     duree = time.time() - partie["debut"]
     if duree < 120:   # moins de 2 minutes : ce n'était pas vraiment une partie
         return
-    self.sessions.append({"jeu": partie["jeu"], "debut": partie["debut"], "duree": duree,
-                          "cpu_max": partie["cpu_max"], "gpu_max": partie["gpu_max"]})
+    session = {"jeu": partie["jeu"], "debut": partie["debut"], "duree": duree,
+               "cpu_max": partie["cpu_max"], "gpu_max": partie["gpu_max"]}
+    if partie.get("wh"):
+        session["wh"] = round(partie["wh"], 1)
+    self.sessions.append(session)
     self.sessions = self.sessions[-200:]
     ecrire_json(FICHIER_SESSIONS, self.sessions)
     self.afficher_sessions()
     self.remplir_liste_jeux()
     temps = " · ".join(f"{nom} max {v:.0f} °C" for nom, v in (("processeur", partie["cpu_max"]), ("carte graphique", partie["gpu_max"])) if v)
-    self.notifier(f"Partie terminée : {partie['jeu']}", f"{duree_lisible(duree)} de jeu" + (f" · {temps}" if temps else ""),
+    cout = f" · ≈ {euros(cout_electricite(session['wh']))} d'électricité" if session.get("wh") else ""
+    self.notifier(f"Partie terminée : {partie['jeu']}", f"{duree_lisible(duree)} de jeu" + (f" · {temps}" if temps else "") + cout,
                   "info", lambda: self.aller_a("Jeux", "Sessions"), cle=f"partie {partie['debut']}")
+
+
+RESTE_DU_PC = 45      # W : carte mère, mémoire, disques, ventilateurs (ce que les capteurs ne mesurent pas)
+RENDEMENT_ALIM = 0.9  # ton alimentation Corsair 850e : environ 90 % de l'énergie arrive au PC, le reste part en chaleur
+
+
+def watts_du_pc(m):
+    """Ce que le PC tire à la prise (sans l'écran), estimé avec les capteurs du processeur et de la carte graphique."""
+    if not m:
+        return None
+    watts = m.get("watts") or {}
+    cpu = watts.get("Processeur")
+    gpu = watts.get("Carte graphique")
+    if gpu is None and m.get("gpu") and len(m["gpu"]) > 3:
+        gpu = m["gpu"][3]
+    if cpu is None and gpu is None:
+        return None
+    return ((cpu or 0) + (gpu or 0) + RESTE_DU_PC) / RENDEMENT_ALIM
+
+
+def cout_electricite(wh):
+    """Prix (en euros) de `wh` wattheures, avec le prix du kWh choisi dans les réglages."""
+    return wh / 1000 * REGLAGES.get("prix_kwh_centimes", 20) / 100
+
+
+def euros(montant):
+    return (f"{montant:.2f} €" if montant < 10 else f"{montant:.0f} €").replace(".", ",")
 
 
 @methode
@@ -4637,10 +4677,17 @@ def afficher_sessions(self):
     for s in reversed(self.sessions[-60:]):
         self.liste_sessions.insert("", "end", values=(
             s.get("jeu", "?"), quand_lisible(s.get("debut", 0)), duree_lisible(s.get("duree", 0)),
-            f"{s['cpu_max']:.0f} °C" if s.get("cpu_max") else "-", f"{s['gpu_max']:.0f} °C" if s.get("gpu_max") else "-"))
+            f"{s['cpu_max']:.0f} °C" if s.get("cpu_max") else "-", f"{s['gpu_max']:.0f} °C" if s.get("gpu_max") else "-",
+            f"≈ {euros(cout_electricite(s['wh']))}" if s.get("wh") else "-"))
     if self.sessions:
         total = sum(s.get("duree", 0) for s in self.sessions)
-        self.info_sessions.config(text=pluriel(f"{len(self.sessions)} partie(s) enregistrée(s), {duree_lisible(total)} au total.", len(self.sessions)))
+        texte = pluriel(f"{len(self.sessions)} partie(s) enregistrée(s), {duree_lisible(total)} au total.", len(self.sessions))
+        mois = time.strftime("%Y-%m")
+        wh_mois = sum(s.get("wh", 0) for s in self.sessions if time.strftime("%Y-%m", time.localtime(s.get("debut", 0))) == mois)
+        if wh_mois:
+            kwh = f"{wh_mois / 1000:.1f}".replace(".", ",")
+            texte += f"  Électricité de tes parties ce mois-ci : ≈ {euros(cout_electricite(wh_mois))} ({kwh} kWh, écran non compté)."
+        self.info_sessions.config(text=texte)
     else:
         self.info_sessions.config(text="Aucune partie enregistrée pour l'instant. Lance un jeu : le résumé arrivera ici à la fin.")
 
@@ -5812,6 +5859,8 @@ def page_reglages(self, cadre):
     ligne(jeux, "auto_profil", "oui_non", "Changer de profil tout seul quand un jeu démarre",
           "Le profil choisi s'active (sans ouvrir d'appli), et le profil d'avant revient quand tu quittes le jeu.")
     ligne(jeux, "profil_en_jeu", "choix", "Profil à activer en jeu", "", list(REGLAGES.get("profils", {})) or ["Jeu"])
+    ligne(jeux, "prix_kwh_centimes", "nombre", "Prix du kWh d'électricité (centimes)",
+          "Sert à estimer ce que coûte chaque partie (Jeux > Sessions). Le prix exact est sur ta facture, souvent autour de 20 centimes.")
     petit_titre(jeux, "Mini-fenêtre").pack(fill="x", pady=(14, 2))
     ligne(jeux, "mini_en_jeu", "oui_non", "Ouvrir la mini-fenêtre pendant les parties",
           "Températures, charge et VRAM de la carte graphique, durée de la partie. Elle se range toute seule à la fin.")
@@ -5866,7 +5915,7 @@ def page_reglages(self, cadre):
 @methode
 def sauver_reglages(self):
     nouveaux = {}
-    limites = {"alerte_cpu": (50, 105), "alerte_gpu": (50, 100), "alerte_disque": (50, 99), "seuil_place": (1, 500)}
+    limites = {"alerte_cpu": (50, 105), "alerte_gpu": (50, 100), "alerte_disque": (50, 99), "seuil_place": (1, 500), "prix_kwh_centimes": (5, 100)}
     for cle, (sorte, w) in self.champs_reglages.items():
         if sorte == "oui_non":
             nouveaux[cle] = w.get()
