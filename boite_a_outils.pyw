@@ -2720,6 +2720,8 @@ class BoiteAOutils:
                                      command=lambda c=cle, v=var: self.afficher_bloc_mini(c, v.get()))
         m.add_cascade(label="Chiffres affichés", menu=affiches)
         m.add_separator()
+        jeu = getattr(self, "jeu_actuel", None)
+        m.add_command(label=f"Notes de {jeu}" if jeu else "Notes de jeu", command=self.notes_flottantes)
         m.add_command(label="Ouvrir la boîte à outils", command=self.montrer)
         m.add_command(label="Couper / réactiver le micro", command=self.basculer_micro)
         m.add_separator()
@@ -2904,6 +2906,10 @@ class BoiteAOutils:
         noter_arret_propre()
 
     def quitter(self):
+        try:
+            self.sauver_note_ouverte()
+        except Exception as e:
+            journal(f"notes : {e!r}")
         self.tout_enregistrer()
         if self.session:
             self.fin_session()   # remet le plan d'alim et les applis
@@ -4435,9 +4441,17 @@ def page_jeux(self, cadre):
     self.liste_sessions.pack(fill="both", expand=True)
     self.info_sessions = libelle(sessions, "", 9, GRIS)
     self.info_sessions.pack(fill="x", pady=(6, 0))
+    # ----- Notes -----
+    self.onglet_notes(onglets.ajouter("Notes"))
     # ----- Best-of -----
     self.onglet_best_of(onglets.ajouter("Best-of"))
-    onglets.quand_change = lambda nom: nom == "Best-of" and not self.bestof_charge and self.charger_clips()
+
+    def onglet_change(nom):
+        if nom == "Best-of" and not self.bestof_charge:
+            self.charger_clips()
+        elif nom == "Notes":
+            self.remplir_liste_notes()
+    onglets.quand_change = onglet_change
 
     self.afficher_sessions()
     self.charger_jeux()
@@ -4474,6 +4488,7 @@ def charger_jeux(self):
             self.info_liste_jeux.config(text=f"{len(jeux)} jeux Steam installés. Double-clic sur un jeu pour lancer la session.")
         self.jeux = jeux
         self.remplir_liste_jeux()
+        self.remplir_liste_notes()
     self.en_fond(jeux_steam, ensuite)
 
 
@@ -5135,6 +5150,160 @@ def ouvrir_dossier_bestof(self):
         os.startfile(dossier)
     except (OSError, AttributeError):
         pass
+
+
+# =============================================================
+#  📝 NOTES  -  un carnet par jeu (coordonnées de base, quêtes, ce qu'il reste à farmer...)
+# =============================================================
+
+FICHIER_NOTES = DOSSIER_APPLI / "notes_jeux.json"
+
+
+@methode
+def onglet_notes(self, page):
+    self.notes = charger_json(FICHIER_NOTES, {})
+    if not isinstance(self.notes, dict):
+        self.notes = {}
+    self.note_ouverte, self.note_attente = None, None
+    libelle(page, "Ton carnet par jeu", 13, TEXTE, True).pack(fill="x")
+    libelle(page, "Coordonnées de ta base, quêtes en cours, ce qu'il te reste à farmer... Tout est enregistré tout seul. "
+                  "En jeu : clic droit sur la mini-fenêtre > « Notes » pour l'ouvrir par-dessus le jeu.",
+            9, GRIS, largeur=860).pack(fill="x", pady=(2, 10))
+    corps = tk.Frame(page, bg=CARTE)
+    corps.pack(fill="both", expand=True)
+    self.liste_notes = tk.Listbox(corps, bg=FOND, fg=TEXTE, selectbackground=SURFACE, selectforeground=ACCENT,
+                                  highlightthickness=1, highlightbackground=BORD, relief="flat", font=police(10),
+                                  activestyle="none", width=30, exportselection=False)
+    self.liste_notes.pack(side="left", fill="y", padx=(0, 12))
+    self.liste_notes.bind("<<ListboxSelect>>", lambda e: self.choisir_note())
+    self.texte_note = tk.Text(corps, bg=FOND, fg=TEXTE, insertbackground=TEXTE, relief="flat", wrap="word", undo=True,
+                              font=police(11), padx=12, pady=10, highlightthickness=1, highlightbackground=BORD)
+    self.texte_note.pack(side="left", fill="both", expand=True)
+    self.texte_note.bind("<KeyRelease>", lambda e: self.prevoir_sauvegarde_notes())
+    self.info_note = libelle(page, "", 9, GRIS)
+    self.info_note.pack(fill="x", pady=(6, 0))
+
+
+@methode
+def jeux_pour_notes(self):
+    """Les jeux à proposer : ceux qui ont déjà une note, puis les jeux Steam et ceux déjà joués."""
+    jeux = [j for j, t in self.notes.items() if t.strip()]
+    for j in list(getattr(self, "jeux", {})) + [j for parties in self.temps.values() for j in parties]:
+        if j not in jeux:
+            jeux.append(j)
+    return jeux
+
+
+@methode
+def remplir_liste_notes(self):
+    if not hasattr(self, "liste_notes"):
+        return
+    self.sauver_note_ouverte()
+    jeux = self.jeux_pour_notes()
+    self.liste_notes.delete(0, "end")
+    for j in jeux:
+        self.liste_notes.insert("end", ("• " if self.notes.get(j, "").strip() else "   ") + j)
+    self.liste_notes_jeux = jeux
+    voulu = self.note_ouverte or getattr(self, "jeu_actuel", None) or (jeux[0] if jeux else None)
+    if voulu in jeux:
+        i = jeux.index(voulu)
+        self.liste_notes.selection_clear(0, "end")
+        self.liste_notes.selection_set(i)
+        self.liste_notes.see(i)
+        self.choisir_note()
+
+
+@methode
+def choisir_note(self):
+    choix = self.liste_notes.curselection()
+    if not choix:
+        return
+    self.sauver_note_ouverte()
+    jeu = self.liste_notes_jeux[choix[0]]
+    self.note_ouverte = jeu
+    self.texte_note.delete("1.0", "end")
+    self.texte_note.insert("1.0", self.notes.get(jeu, ""))
+    self.texte_note.edit_reset()
+    self.info_note.config(text=f"Notes de {jeu}")
+
+
+@methode
+def prevoir_sauvegarde_notes(self):
+    if self.note_attente:
+        self.racine.after_cancel(self.note_attente)
+    self.note_attente = self.racine.after(800, self.sauver_note_ouverte)
+
+
+@methode
+def sauver_note_ouverte(self):
+    """Recopie le texte affiché dans le carnet, puis enregistre le fichier."""
+    self.note_attente = None
+    if getattr(self, "note_ouverte", None) and hasattr(self, "texte_note"):
+        texte = self.texte_note.get("1.0", "end-1c")
+        if texte != self.notes.get(self.note_ouverte, ""):
+            self.notes[self.note_ouverte] = texte
+            self.ecrire_notes()
+
+
+@methode
+def ecrire_notes(self):
+    ecrire_json(FICHIER_NOTES, {j: t for j, t in self.notes.items() if t.strip()})
+
+
+@methode
+def notes_flottantes(self, jeu=None):
+    """Une petite fenêtre de notes par-dessus le jeu, pour le jeu en cours (ou le dernier joué)."""
+    jeu = jeu or getattr(self, "jeu_actuel", None) or (self.sessions[-1]["jeu"] if self.sessions else None)
+    if not jeu:
+        self.toast("Lance un jeu d'abord : les notes s'ouvrent pour le jeu en cours", "alerte")
+        return
+    ancienne = getattr(self, "fenetre_notes", None)
+    if ancienne is not None and ancienne.winfo_exists():
+        ancienne.fermer()
+    self.sauver_note_ouverte()
+    f = tk.Toplevel(self.racine, bg=FOND)
+    f.title(f"Notes · {jeu}")
+    f.attributes("-topmost", True)
+    try:
+        f.attributes("-alpha", 0.92)
+    except tk.TclError:
+        pass
+    position = REGLAGES.get("notes_pos")
+    f.geometry("360x300" + (f"+{position[0]}+{position[1]}" if isinstance(position, list) and len(position) == 2 else ""))
+    libelle(f, jeu, 11, ACCENT, True, fond=FOND).pack(fill="x", padx=12, pady=(10, 4))
+    zone = tk.Text(f, bg=CARTE, fg=TEXTE, insertbackground=TEXTE, relief="flat", wrap="word", undo=True,
+                   font=police(11), padx=10, pady=8)
+    zone.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+    zone.insert("1.0", self.notes.get(jeu, ""))
+    attente = {}
+
+    def sauver():
+        attente.pop("id", None)
+        self.notes[jeu] = zone.get("1.0", "end-1c")
+        self.ecrire_notes()
+        if self.note_ouverte == jeu:   # le carnet de la page Jeux suit
+            self.texte_note.delete("1.0", "end")
+            self.texte_note.insert("1.0", self.notes[jeu])
+
+    def frappe(_e):
+        if "id" in attente:
+            f.after_cancel(attente["id"])
+        attente["id"] = f.after(800, sauver)
+
+    def fermer():
+        if "id" in attente:
+            f.after_cancel(attente["id"])
+        sauver()
+        REGLAGES["notes_pos"] = [f.winfo_x(), f.winfo_y()]
+        enregistrer_reglages()
+        f.destroy()
+        self.remplir_liste_notes()
+    f.fermer = fermer
+    zone.bind("<KeyRelease>", frappe)
+    f.bind("<Escape>", lambda e: fermer())
+    f.protocol("WM_DELETE_WINDOW", fermer)
+    self.fenetre_notes = f
+    zone.focus_set()
 
 
 # =============================================================
