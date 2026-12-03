@@ -93,6 +93,7 @@ REGLAGES_DEFAUT = {
     "mini_sens": "En ligne",     # En ligne ou En colonne
     "mini_caches": [],           # chiffres masqués : cpu, gpu, charge, vram, ram, ping, partie
     "prix_kwh_centimes": 20,     # prix de l'électricité, pour le coût de chaque partie
+    "rappel_pause_min": 120,     # rappel de pause toutes les X minutes de jeu (0 = jamais)
 }
 REGLAGES = dict(REGLAGES_DEFAUT)
 
@@ -2805,7 +2806,9 @@ class BoiteAOutils:
         partie = getattr(self, "partie", None)
         if partie:
             minutes = int(time.time() - partie["debut"]) // 60
-            self.mini_valeurs["partie"].config(text=f"{minutes // 60}h{minutes % 60:02d}")
+            pause = time.time() < getattr(self, "pause_jusqua", 0)   # juste après un rappel de pause
+            self.mini_valeurs["partie"].config(text=f"{minutes // 60}h{minutes % 60:02d}", fg=ORANGE if pause else VERT)
+            self.mini_noms["partie"].config(text="PAUSE ?" if pause else "PARTIE", fg=ORANGE if pause else GRIS)
         self.placer_blocs_mini()
 
     # ---------- icône près de l'horloge ----------
@@ -4626,6 +4629,28 @@ def noter_partie(self, cpu, gpu):
         watts = watts_du_pc(getattr(self, "dernieres_mesures", None))
         if watts:
             partie["wh"] = partie.get("wh", 0.0) + watts * ecart / 3600
+        rappel = REGLAGES.get("rappel_pause_min", 120)
+        if rappel:
+            palier = int((maintenant - partie["debut"]) // (rappel * 60))   # combien de rappels on aurait dû faire
+            if palier > partie.get("pauses", 0):
+                partie["pauses"] = palier
+                self.rappel_pause(partie, palier * rappel)
+
+
+CONSEILS_PAUSE = ("Bois un verre d'eau et lève-toi 5 minutes : ton dos te dira merci.",
+                  "Regarde au loin quelques secondes : tes yeux en ont besoin après tout ce temps d'écran.",
+                  "Petite pause ? Étire-toi, bois un coup, et tu reviens plus concentré.")
+
+
+@methode
+def rappel_pause(self, partie, minutes):
+    """Rappel discret : une bulle, et la mini-fenêtre affiche « PAUSE ? » en orange pendant 90 secondes."""
+    duree = f"{minutes // 60} h" + (f" {minutes % 60:02d}" if minutes % 60 else "")
+    conseil = CONSEILS_PAUSE[(partie.get("pauses", 1) - 1) % len(CONSEILS_PAUSE)]
+    self.notifier(f"{duree} sur {partie['jeu']}", conseil, "info", cle=f"pause {partie['debut']} {minutes}", silence=0)
+    self.pause_jusqua = time.time() + 90
+    if self.mini:
+        self.maj_mini()
 
 
 @methode
@@ -6030,6 +6055,8 @@ def page_reglages(self, cadre):
     ligne(jeux, "profil_en_jeu", "choix", "Profil à activer en jeu", "", list(REGLAGES.get("profils", {})) or ["Jeu"])
     ligne(jeux, "prix_kwh_centimes", "nombre", "Prix du kWh d'électricité (centimes)",
           "Sert à estimer ce que coûte chaque partie (Jeux > Sessions). Le prix exact est sur ta facture, souvent autour de 20 centimes.")
+    ligne(jeux, "rappel_pause_min", "nombre", "Rappel de pause (toutes les X minutes de jeu)",
+          "Une bulle et la mini-fenêtre te proposent de boire un coup et de te lever 5 minutes. 0 = jamais.")
     petit_titre(jeux, "Mini-fenêtre").pack(fill="x", pady=(14, 2))
     ligne(jeux, "mini_en_jeu", "oui_non", "Ouvrir la mini-fenêtre pendant les parties",
           "Températures, charge et VRAM de la carte graphique, durée de la partie. Elle se range toute seule à la fin.")
@@ -6084,7 +6111,8 @@ def page_reglages(self, cadre):
 @methode
 def sauver_reglages(self):
     nouveaux = {}
-    limites = {"alerte_cpu": (50, 105), "alerte_gpu": (50, 100), "alerte_disque": (50, 99), "seuil_place": (1, 500), "prix_kwh_centimes": (5, 100)}
+    limites = {"alerte_cpu": (50, 105), "alerte_gpu": (50, 100), "alerte_disque": (50, 99), "seuil_place": (1, 500), "prix_kwh_centimes": (5, 100),
+               "rappel_pause_min": (0, 600)}
     for cle, (sorte, w) in self.champs_reglages.items():
         if sorte == "oui_non":
             nouveaux[cle] = w.get()
