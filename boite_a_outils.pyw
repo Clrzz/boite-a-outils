@@ -94,6 +94,7 @@ REGLAGES_DEFAUT = {
     "mini_caches": [],           # chiffres masqués : cpu, gpu, charge, vram, ram, ping, partie
     "prix_kwh_centimes": 20,     # prix de l'électricité, pour le coût de chaque partie
     "rappel_pause_min": 120,     # rappel de pause toutes les X minutes de jeu (0 = jamais)
+    "jeux_gardes": [],           # jeux à ne pas proposer dans « Jeux qui dorment »
 }
 REGLAGES = dict(REGLAGES_DEFAUT)
 
@@ -5331,6 +5332,119 @@ def notes_flottantes(self, jeu=None):
     zone.focus_set()
 
 
+# ---------- JEUX QUI DORMENT ----------
+JOURS_DORMANT = 60    # un jeu « dort » s'il n'a pas été lancé depuis 60 jours
+
+
+def dossier_steam():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as cle:
+            return Path(winreg.QueryValueEx(cle, "SteamPath")[0])
+    except (ImportError, OSError):
+        return None
+
+
+def manifestes_steam():
+    """Chaque jeu Steam installé : nom, numéro, place sur le disque, dernière fois lancé (selon Steam), disque."""
+    steam = dossier_steam()
+    if not steam:
+        return []
+    bibliotheques = {steam}
+    vdf = steam / "steamapps" / "libraryfolders.vdf"
+    if vdf.exists():
+        for chemin in re.findall(r'"path"\s+"([^"]+)"', vdf.read_text(encoding="utf-8", errors="ignore")):
+            bibliotheques.add(Path(chemin.replace("\\\\", "\\")))
+    jeux = []
+    for dossier in bibliotheques:
+        for fiche in (dossier / "steamapps").glob("appmanifest_*.acf"):
+            try:
+                texte = fiche.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            valeurs = {}
+            for cle, valeur in re.findall(r'"(appid|name|SizeOnDisk|LastPlayed|LastUpdated)"\s+"([^"]*)"', texte):
+                valeurs.setdefault(cle, valeur)   # le premier trouvé = celui du jeu
+            nom = valeurs.get("name")
+            if not nom or any(mot in nom for mot in MOTS_EXCLUS):
+                continue
+            entier = lambda cle: int(valeurs[cle]) if valeurs.get(cle, "").isdigit() else 0
+            jeux.append({"nom": nom, "appid": entier("appid"), "taille": entier("SizeOnDisk"), "lance": entier("LastPlayed"),
+                         "installe": entier("LastUpdated"), "disque": str(dossier)[:2].upper()})
+    return jeux
+
+
+def jeux_dormants(jeux, temps, maintenant=None, jours=JOURS_DORMANT):
+    """Les jeux pas lancés depuis `jours` jours (d'après Steam et le temps de jeu de la boîte), du plus gros au plus petit."""
+    maintenant = maintenant or time.time()
+    dernier_jour = {}
+    for jour, parties in (temps or {}).items():
+        for nom in parties:
+            dernier_jour[nom] = max(dernier_jour.get(nom, ""), jour)
+    resultat = []
+    for j in jeux:
+        dernier = j["lance"]
+        if j["nom"] in dernier_jour:
+            dernier = max(dernier, time.mktime(time.strptime(dernier_jour[j["nom"]], "%Y-%m-%d")) + 86399)
+        reference = dernier or j["installe"]   # jamais lancé : on compte depuis l'installation
+        if reference and maintenant - reference < jours * 86400:
+            continue
+        resultat.append(dict(j, jours=int((maintenant - dernier) // 86400) if dernier else None))
+    return sorted(resultat, key=lambda j: -j["taille"])
+
+
+@methode
+def onglet_jeux_dormants(self, page):
+    libelle(page, "Jeux qui dorment", 13, TEXTE, True).pack(fill="x")
+    libelle(page, f"Tes jeux Steam pas lancés depuis plus de {JOURS_DORMANT} jours, du plus gros au plus petit. "
+                  "« Désinstaller » ouvre la fenêtre de Steam : c'est lui qui demande confirmation, "
+                  "et tu pourras toujours retélécharger le jeu.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 8))
+    Bouton(page, "🔍 Chercher", self.chercher_jeux_dormants).pack(anchor="w")
+    self.info_dormants = libelle(page, "", 11, VERT, True)
+    self.info_dormants.pack(fill="x", pady=(10, 4))
+    self.cadre_dormants = tk.Frame(page, bg=CARTE)
+    self.cadre_dormants.pack(fill="x")
+
+
+@methode
+def chercher_jeux_dormants(self):
+    self.info_dormants.config(text="Je regarde tes jeux Steam…", fg=GRIS)
+
+    def ensuite(jeux):
+        for w in self.cadre_dormants.winfo_children():
+            w.destroy()
+        if isinstance(jeux, Exception) or not jeux:
+            self.info_dormants.config(text="Steam introuvable sur ce PC.", fg=ORANGE)
+            return
+        gardes = REGLAGES.get("jeux_gardes", [])
+        dormants = [j for j in jeux_dormants(jeux, self.temps) if j["nom"] not in gardes]
+        if not dormants:
+            self.info_dormants.config(text=f"Aucun jeu ne dort : tu as lancé tous tes jeux ces {JOURS_DORMANT} derniers jours.", fg=VERT)
+            return
+        total = sum(j["taille"] for j in dormants)
+        combien = "1 jeu qui dort" if len(dormants) == 1 else f"{len(dormants)} jeux qui dorment"
+        self.info_dormants.config(text=f"{combien} : {taille_lisible(total)} à récupérer", fg=VERT)
+        for j in dormants[:12]:
+            ligne = tk.Frame(self.cadre_dormants, bg=CARTE)
+            ligne.pack(fill="x", pady=3)
+            textes = tk.Frame(ligne, bg=CARTE)
+            textes.pack(side="left", fill="x", expand=True)
+            libelle(textes, j["nom"], 10, TEXTE, True).pack(fill="x")
+            quand = f"pas lancé depuis {j['jours']} jours" if j["jours"] is not None else "jamais lancé"
+            libelle(textes, f"{j['disque']}  ·  {taille_lisible(j['taille'])}  ·  {quand}", 9, GRIS).pack(fill="x")
+            Bouton(ligne, "Désinstaller", lambda a=j["appid"]: os.startfile(f"steam://uninstall/{a}"), petit=True).pack(side="right")
+            Bouton(ligne, "Garder", lambda n=j["nom"]: self.garder_jeu(n), petit=True).pack(side="right", padx=6)
+    self.en_fond(manifestes_steam, ensuite)
+
+
+@methode
+def garder_jeu(self, nom):
+    """« Garder » : le jeu ne sera plus proposé ici (par exemple GTA V Legacy pour FiveM)."""
+    REGLAGES["jeux_gardes"] = sorted(set(REGLAGES.get("jeux_gardes", [])) | {nom})
+    enregistrer_reglages()
+    self.chercher_jeux_dormants()
+
+
 # =============================================================
 #  🎛 PROFILS  -  Jeu / Travail / Silence en un clic
 # =============================================================
@@ -5539,6 +5653,9 @@ def page_entretien(self, cadre):
     Bouton(ranger_, "📂 Trier mes captures", self.trier_captures).pack(anchor="w")
     self.info_captures = libelle(ranger_, "", 10, GRIS)
     self.info_captures.pack(fill="x", pady=(6, 0))
+
+    # ----- Jeux qui dorment -----
+    self.onglet_jeux_dormants(onglets.ajouter("Jeux qui dorment"))
 
     # ----- Démarrage -----
     demarrage = onglets.ajouter("Démarrage")
