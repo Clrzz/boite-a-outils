@@ -4848,8 +4848,21 @@ def etat_ping(pings, fenetre=30):
 
 
 @methode
+def ping_pour_api(self):
+    """Pour la touche Stream Deck « Ping » : relance les mesures, et renvoie le dernier ping et d'où vient le lag."""
+    self.ping_demande = time.time()
+    self.demarrer_ping()
+    pings = getattr(self, "pings", None)
+    valeur, nom, _, _ = etat_ping(pings)
+    dernier = pings["Internet"][-1] if pings and pings["Internet"] else None
+    return {"ms": None if dernier is None else round(dernier), "etat": nom,
+            "mesure": bool(pings and pings["Internet"]), "pic": PING_PIC}
+
+
+@methode
 def demarrer_ping(self):
-    """Un fil en arrière-plan mesure chaque seconde, seulement quand la mini-fenêtre est affichée."""
+    """Un fil en arrière-plan mesure chaque seconde, seulement quand la mini-fenêtre est affichée
+    ou qu'une touche Stream Deck « Ping » le demande."""
     if getattr(self, "pings", None) is not None:
         return
     self.pings = {"Box": deque(maxlen=60), "Internet": deque(maxlen=60)}
@@ -4868,7 +4881,9 @@ def demarrer_ping(self):
     def boucle():
         cibles = (("Box", adresse_box(), 80), ("Internet", "1.1.1.1", 443))
         while True:
-            if not self.mini or not REGLAGES.get("ping_mini", True):
+            pour_la_mini = self.mini and REGLAGES.get("ping_mini", True)
+            pour_le_stream_deck = time.time() - getattr(self, "ping_demande", 0) < 10
+            if not pour_la_mini and not pour_le_stream_deck:
                 for d in self.pings.values():
                     d.clear()
                 time.sleep(2)
@@ -6328,6 +6343,8 @@ class ServeurLocal(http.server.BaseHTTPRequestHandler):
             if self.local():
                 self.app.dernier_appel_local = time.time()   # le Stream Deck vient de passer : il est bien relié
             self.repondre(200, self.app.etat_pour_api())
+        elif self.path == "/api/ping":
+            self.repondre(200, self.app.ping_pour_api())
         elif self.path == "/api/profils":
             self.repondre(200, {"profils": list(REGLAGES["profils"]), "actif": REGLAGES.get("profil_actif")})
         else:
