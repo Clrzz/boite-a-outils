@@ -1,6 +1,6 @@
 {
-  "version": "3.5.0",
+  "version": "3.5.1",
   "plugin": "1.4.8",
-  "notes": "Jeux > Notes : un carnet par jeu, aussi en petite fenêtre par-dessus le jeu. Santé du PC > Souris et clavier : le test du clic fantôme. Entretien > Téléphone : envoie un fichier sur ton téléphone avec un QR code. Rapport : la carte de tes heures de jeu. Stream Deck : touche Ping (réinstalle le plugin dans Réglages > Stream Deck).",
-  "sha256": "0273809fba768682f14d46917404875389490a7c59e7cc37aa422900cb166d73"
+  "notes": "Touche Ping et mini-fenêtre : plus de faux « LAG BOX » quand ta connexion va bien. Le lag ne s'affiche que si le ping Internet est mauvais au moins 2 fois en 10 secondes.",
+  "sha256": "f6c0b57791cd2487fcedd2b19a83290c632fe9951c5aeb12eb647991d1f5c348"
 }

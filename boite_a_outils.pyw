@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.5.0"
+VERSION = "3.5.1"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -2139,6 +2139,9 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.5.1", "Ping plus juste", [
+        "Mini-fenêtre et touche Ping : « LAG » ne s'affiche plus pour un pic isolé ou une box lente quand Internet va bien. Il faut au moins 2 mauvais pings sur les 10 dernières secondes",
+    ]),
     ("3.5.0", "Notes, souris et téléphone", [
         "Jeux > Notes : un carnet par jeu (base ARK, codes, trucs à faire), enregistré tout seul. En jeu : clic droit sur la mini-fenêtre > « Notes de <jeu> »",
         "Santé du PC > Souris et clavier : le test du clic fantôme (bouton ou touche qui double-clique tout seul)",
@@ -4871,8 +4874,10 @@ def mesurer_ping(hote, port, delai=1.0):
     return (time.perf_counter() - debut) * 1000
 
 
-def etat_ping(pings, fenetre=30):
-    """Ce qu'affiche la mini-fenêtre : (valeur, nom du bloc, couleur de la valeur, couleur du nom)."""
+def etat_ping(pings, fenetre=10):
+    """Ce qu'affiche la mini-fenêtre : (valeur, nom du bloc, couleur de la valeur, couleur du nom).
+    On ne parle de lag que si le ping Internet est mauvais au moins 2 fois sur les 10 dernières secondes :
+    un pic isolé, ou la box qui tarde à répondre alors qu'Internet va bien, ce n'est pas du lag."""
     if not pings or not pings["Internet"]:
         return "--", "PING", GRIS, GRIS
     net, box = list(pings["Internet"])[-fenetre:], list(pings["Box"])[-fenetre:]
@@ -4882,11 +4887,10 @@ def etat_ping(pings, fenetre=30):
 
     def mauvais(valeurs):
         return sum(1 for v in valeurs if v is None or v > PING_PIC)
-    box_muette = len(box) >= 10 and all(v is None for v in box)   # box qui ne répond pas : on l'ignore
-    m_net, m_box = mauvais(net), (0 if box_muette else mauvais(box))
-    if m_net == 0 and m_box == 0:
+    if mauvais(net) < 2:
         return valeur, "PING", couleur, GRIS
-    if m_box >= max(1, m_net // 2):
+    box_muette = all(v is None for v in box)     # box qui ne répond jamais sur ce port : on ne peut pas l'accuser
+    if box and not box_muette and mauvais(box) >= 2:
         return valeur, "LAG BOX", couleur, ROUGE
     return valeur, "LAG LIGNE", couleur, ROUGE
 
