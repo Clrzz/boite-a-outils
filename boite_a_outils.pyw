@@ -6000,7 +6000,7 @@ def afficher_rapport(self):
         libelle(c, detail, 9, ETEINT, fond=SURFACE, largeur=150).pack(fill="x")
 
     bas = tk.Frame(self.cadre_rapport, bg=CARTE)
-    bas.pack(fill="both", expand=True, pady=(14, 0))
+    bas.pack(fill="x", pady=(14, 0))
     bas.columnconfigure(0, weight=1, uniform="b")
     bas.columnconfigure(1, weight=1, uniform="b")
     gauche = tk.Frame(bas, bg=CARTE)
@@ -6038,6 +6038,74 @@ def afficher_rapport(self):
             toile.create_text(x + pas / 2, 136, text=["lun", "mar", "mer", "jeu", "ven", "sam", "dim"][i], fill=ETEINT, font=police(9))
             if sec >= 60:
                 toile.create_text(x + pas / 2, 113 - haut, text=duree_lisible(sec), fill=TEXTE, font=police(8))
+    toile.bind("<Configure>", dessiner)
+    self.carte_heures(self.cadre_rapport)
+
+
+JOURS_COURTS = ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"]
+
+
+def heures_de_jeu(sessions, maintenant=None, semaines=4):
+    """Minutes jouées par jour de la semaine (0 = lundi) et par heure, sur les dernières semaines : grille[jour][heure]."""
+    maintenant = maintenant or time.time()
+    grille = [[0.0] * 24 for _ in range(7)]
+    for s in sessions:
+        debut, duree = s.get("debut", 0), s.get("duree", 0)
+        if not debut or debut < maintenant - semaines * 7 * 86400:
+            continue
+        t, fin = debut, debut + duree
+        while t < fin:   # on découpe la partie heure par heure (une partie de 21 h 40 à 23 h 10 compte sur 3 cases)
+            l = time.localtime(t)
+            prochaine = t + (60 - l.tm_min) * 60 - l.tm_sec
+            grille[l.tm_wday][l.tm_hour] += (min(prochaine, fin) - t) / 60
+            t = prochaine
+    return grille
+
+
+def phrase_heures(grille):
+    """« Tu joues surtout le samedi, entre 21 h et minuit. » (le créneau de 3 heures le plus joué)"""
+    if not any(any(j) for j in grille):
+        return "Pas encore assez de parties pour savoir quand tu joues."
+    jour, heure = max(((j, h) for j in range(7) for h in range(24)),
+                      key=lambda jh: sum(grille[jh[0]][(jh[1] + k) % 24] for k in range(3)))
+    noms = ["le lundi", "le mardi", "le mercredi", "le jeudi", "le vendredi", "le samedi", "le dimanche"]
+    fin = (heure + 3) % 24
+    return f"Tu joues surtout {noms[jour]}, entre {heure} h et {'minuit' if fin == 0 else f'{fin} h'}."
+
+
+def melanger(c1, c2, part):
+    """Couleur entre c1 et c2 (part = 0 : c1, part = 1 : c2)."""
+    a, b = [int(c1[i:i + 2], 16) for i in (1, 3, 5)], [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * part):02x}" for x, y in zip(a, b))
+
+
+@methode
+def carte_heures(self, parent):
+    """La carte « Quand tu joues » : une case par jour et par heure, plus c'est clair, plus tu as joué."""
+    cadre = tk.Frame(parent, bg=CARTE)
+    cadre.pack(fill="x", pady=(24, 0))
+    grille = heures_de_jeu(getattr(self, "sessions", []))
+    tete = tk.Frame(cadre, bg=CARTE)
+    tete.pack(fill="x", pady=(0, 6))
+    petit_titre(tete, "Quand tu joues (4 dernières semaines)").pack(side="left")
+    libelle(tete, phrase_heures(grille), 9, GRIS).pack(side="right")
+    toile = tk.Canvas(cadre, bg=CARTE, height=7 * 15 + 18, highlightthickness=0)
+    toile.pack(fill="x")
+    plus = max(max(j) for j in grille) or 1
+
+    def dessiner(_evt=None):
+        toile.delete("all")
+        larg = max(toile.winfo_width(), 400)
+        pas = (larg - 40) / 24
+        for j in range(7):
+            toile.create_text(0, j * 15 + 7, text=JOURS_COURTS[j], fill=ETEINT, font=police(8), anchor="w")
+            for h in range(24):
+                minutes = grille[j][h]
+                couleur = melanger(PISTE, ACCENT, 0.25 + 0.75 * minutes / plus) if minutes >= 1 else PISTE
+                x = 40 + h * pas
+                toile.create_rectangle(x + 1, j * 15 + 1, x + pas - 1, j * 15 + 13, fill=couleur, width=0)
+        for h in range(0, 24, 3):
+            toile.create_text(40 + h * pas + 1, 7 * 15 + 9, text=f"{h} h", fill=ETEINT, font=police(8), anchor="w")
     toile.bind("<Configure>", dessiner)
 
 
