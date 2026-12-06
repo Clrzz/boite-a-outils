@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.4.1"
+VERSION = "3.5.0"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -2139,6 +2139,13 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.5.0", "Notes, souris et téléphone", [
+        "Jeux > Notes : un carnet par jeu (base ARK, codes, trucs à faire), enregistré tout seul. En jeu : clic droit sur la mini-fenêtre > « Notes de <jeu> »",
+        "Santé du PC > Souris et clavier : le test du clic fantôme (bouton ou touche qui double-clique tout seul)",
+        "Entretien > Téléphone : envoie un fichier sur ton téléphone en scannant un QR code (même Wi-Fi). Aussi dans Jeux > Best-of",
+        "Rapport : « Quand tu joues », la carte de tes heures de jeu sur 4 semaines",
+        "Stream Deck : nouvelle touche « Ping » (plugin 1.4.8, à réinstaller dans Réglages > Stream Deck)",
+    ]),
     ("3.4.1", "Une mini-fenêtre plus discrète", [
         "Plus petite et plus transparente par défaut. Elle redevient bien visible quand la souris passe dessus",
         "Clic droit dessus pour tout régler tout de suite : transparence (jusqu'à « Fond invisible », juste les chiffres), taille, en ligne ou en colonne, et les chiffres à afficher",
@@ -2719,6 +2726,8 @@ class BoiteAOutils:
                                      command=lambda c=cle, v=var: self.afficher_bloc_mini(c, v.get()))
         m.add_cascade(label="Chiffres affichés", menu=affiches)
         m.add_separator()
+        jeu = getattr(self, "jeu_actuel", None)
+        m.add_command(label=f"Notes de {jeu}" if jeu else "Notes de jeu", command=self.notes_flottantes)
         m.add_command(label="Ouvrir la boîte à outils", command=self.montrer)
         m.add_command(label="Couper / réactiver le micro", command=self.basculer_micro)
         m.add_separator()
@@ -2903,6 +2912,10 @@ class BoiteAOutils:
         noter_arret_propre()
 
     def quitter(self):
+        try:
+            self.sauver_note_ouverte()
+        except Exception as e:
+            journal(f"notes : {e!r}")
         self.tout_enregistrer()
         if self.session:
             self.fin_session()   # remet le plan d'alim et les applis
@@ -3934,6 +3947,9 @@ def page_sante(self, cadre):
     self.points_diagnostic = []
     onglets.quand_change = lambda nom: nom == "Diagnostic" and self.lancer_diagnostic()
 
+    # ----- Souris et clavier -----
+    self.onglet_clics(onglets.ajouter("Souris et clavier"))
+
     self.racine.after(3000, self.verifier_maj)
     self.racine.after(4000, self.verifier_disques)
     self.racine.after(5000, self.verifier_pilotes)
@@ -4339,6 +4355,113 @@ def copier_diagnostic(self):
 
 
 # =============================================================
+#  🖱 SOURIS ET CLAVIER  -  le test du clic fantôme
+# =============================================================
+SEUIL_REBOND = 0.045   # s : deux appuis du même bouton plus rapprochés que ça = impossible à la main
+BOUTONS_SOURIS = {1: "Clic gauche", 2: "Clic molette", 3: "Clic droit", 4: "Bouton côté 1", 5: "Bouton côté 2"}
+
+
+class CompteurClics:
+    """Pour chaque bouton ou touche : nombre d'appuis, clics fantômes, plus petit écart entre deux appuis."""
+
+    def __init__(self):
+        self.stats, self.dernier_appui, self.relache = {}, {}, {}
+
+    def appui(self, nom, t):
+        if self.relache.get(nom) is False:   # touche maintenue : c'est la répétition du clavier, pas un vrai appui
+            return False
+        s = self.stats.setdefault(nom, {"appuis": 0, "fantomes": 0, "ecart_min": None})
+        s["appuis"] += 1
+        fantome = False
+        if nom in self.dernier_appui:
+            ecart = t - self.dernier_appui[nom]
+            s["ecart_min"] = ecart if s["ecart_min"] is None else min(s["ecart_min"], ecart)
+            if ecart < SEUIL_REBOND:
+                s["fantomes"] += 1
+                fantome = True
+        self.dernier_appui[nom], self.relache[nom] = t, False
+        return fantome
+
+    def relachement(self, nom):
+        self.relache[nom] = True
+
+    def verdict(self):
+        malades = [n for n, s in self.stats.items() if s["fantomes"]]
+        if not self.stats:
+            return "Clique dans la zone ou tape sur ton clavier pour commencer.", GRIS
+        if not malades:
+            return "Aucun clic fantôme : tout va bien.", VERT
+        return (f"Clic fantôme sur : {', '.join(malades)}. Le switch rebondit : souffle à l'air sec dedans, "
+                "et si ça continue, garantie ou changement du switch."), ROUGE
+
+
+@methode
+def onglet_clics(self, page):
+    libelle(page, "Test du clic fantôme", 13, TEXTE, True).pack(fill="x")
+    libelle(page, "Ta souris double-clique toute seule ? Une touche s'écrit deux fois ? Clique normalement dans la zone avec "
+                  "chaque bouton (une trentaine de fois) et tape sur les touches suspectes. Personne ne peut appuyer deux fois "
+                  "en moins de 45 ms : si ça arrive, c'est un clic fantôme.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 8))
+    self.zone_clics = tk.Canvas(page, height=150, bg=SURFACE, highlightthickness=1, highlightbackground=BORD, cursor="crosshair")
+    self.zone_clics.pack(fill="x")
+    self.zone_clics.bind("<ButtonPress>", self.clic_test)
+    self.zone_clics.bind("<ButtonRelease>", lambda e: self.compteur_clics.relachement(BOUTONS_SOURIS.get(e.num, f"Bouton {e.num}")))
+    self.zone_clics.bind("<Enter>", lambda e: self.zone_clics.focus_set())   # le clavier compte quand la souris est dans la zone
+    self.zone_clics.bind("<KeyPress>", self.touche_test)
+    self.zone_clics.bind("<KeyRelease>", lambda e: self.compteur_clics.relachement(f"Touche {nom_touche(e)}"))
+    self.tableau_clics = tk.Frame(page, bg=CARTE)
+    self.tableau_clics.pack(fill="x", pady=(10, 0))
+    bas = tk.Frame(page, bg=CARTE)
+    bas.pack(fill="x", pady=(8, 0))
+    Bouton(bas, "🔄 Recommencer", self.recommencer_test_clics, petit=True).pack(side="left")
+    self.verdict_clics = libelle(bas, "", 10, GRIS, True, largeur=700)
+    self.verdict_clics.pack(side="left", padx=12)
+    self.recommencer_test_clics()
+
+
+def nom_touche(e):
+    return e.keysym.upper() if len(e.keysym) == 1 else e.keysym
+
+
+@methode
+def clic_test(self, e):
+    fantome = self.compteur_clics.appui(BOUTONS_SOURIS.get(e.num, f"Bouton {e.num}"), time.perf_counter())
+    self.zone_clics.delete("aide")
+    r = 9 if fantome else 4
+    self.zone_clics.create_oval(e.x - r, e.y - r, e.x + r, e.y + r, fill=ROUGE if fantome else ACCENT, width=0)
+    self.afficher_test_clics()
+
+
+@methode
+def touche_test(self, e):
+    self.compteur_clics.appui(f"Touche {nom_touche(e)}", time.perf_counter())
+    self.afficher_test_clics()
+
+
+@methode
+def recommencer_test_clics(self):
+    self.compteur_clics = CompteurClics()
+    self.zone_clics.delete("all")
+    self.zone_clics.update_idletasks()
+    self.zone_clics.create_text(max(self.zone_clics.winfo_width(), 400) // 2, 75, text="Clique ici", fill=GRIS, font=police(12), tags="aide")
+    self.afficher_test_clics()
+
+
+@methode
+def afficher_test_clics(self):
+    vider(self.tableau_clics)
+    for i, titre in enumerate(("Bouton / touche", "Appuis", "Clics fantômes", "Plus rapide")):
+        libelle(self.tableau_clics, titre, 9, GRIS, True).grid(row=0, column=i, sticky="w", padx=(0, 28))
+    for ligne, (nom, s) in enumerate(sorted(self.compteur_clics.stats.items(), key=lambda kv: -kv[1]["fantomes"]), start=1):
+        couleur = ROUGE if s["fantomes"] else TEXTE
+        ecart = f"{s['ecart_min'] * 1000:.0f} ms" if s["ecart_min"] is not None else "--"
+        for i, valeur in enumerate((nom, s["appuis"], s["fantomes"], ecart)):
+            libelle(self.tableau_clics, str(valeur), 10, couleur if i != 3 else GRIS, i == 2 and bool(s["fantomes"])).grid(
+                row=ligne, column=i, sticky="w", padx=(0, 28))
+    texte, couleur = self.compteur_clics.verdict()
+    self.verdict_clics.config(text=texte, fg=couleur)
+
+
+# =============================================================
 #  🎮 JEUX  -  lancer une partie, temps de jeu, résumé des sessions
 # =============================================================
 
@@ -4432,9 +4555,17 @@ def page_jeux(self, cadre):
     self.liste_sessions.pack(fill="both", expand=True)
     self.info_sessions = libelle(sessions, "", 9, GRIS)
     self.info_sessions.pack(fill="x", pady=(6, 0))
+    # ----- Notes -----
+    self.onglet_notes(onglets.ajouter("Notes"))
     # ----- Best-of -----
     self.onglet_best_of(onglets.ajouter("Best-of"))
-    onglets.quand_change = lambda nom: nom == "Best-of" and not self.bestof_charge and self.charger_clips()
+
+    def onglet_change(nom):
+        if nom == "Best-of" and not self.bestof_charge:
+            self.charger_clips()
+        elif nom == "Notes":
+            self.remplir_liste_notes()
+    onglets.quand_change = onglet_change
 
     self.afficher_sessions()
     self.charger_jeux()
@@ -4471,6 +4602,7 @@ def charger_jeux(self):
             self.info_liste_jeux.config(text=f"{len(jeux)} jeux Steam installés. Double-clic sur un jeu pour lancer la session.")
         self.jeux = jeux
         self.remplir_liste_jeux()
+        self.remplir_liste_notes()
     self.en_fond(jeux_steam, ensuite)
 
 
@@ -4760,8 +4892,21 @@ def etat_ping(pings, fenetre=30):
 
 
 @methode
+def ping_pour_api(self):
+    """Pour la touche Stream Deck « Ping » : relance les mesures, et renvoie le dernier ping et d'où vient le lag."""
+    self.ping_demande = time.time()
+    self.demarrer_ping()
+    pings = getattr(self, "pings", None)
+    valeur, nom, _, _ = etat_ping(pings)
+    dernier = pings["Internet"][-1] if pings and pings["Internet"] else None
+    return {"ms": None if dernier is None else round(dernier), "etat": nom,
+            "mesure": bool(pings and pings["Internet"]), "pic": PING_PIC}
+
+
+@methode
 def demarrer_ping(self):
-    """Un fil en arrière-plan mesure chaque seconde, seulement quand la mini-fenêtre est affichée."""
+    """Un fil en arrière-plan mesure chaque seconde, seulement quand la mini-fenêtre est affichée
+    ou qu'une touche Stream Deck « Ping » le demande."""
     if getattr(self, "pings", None) is not None:
         return
     self.pings = {"Box": deque(maxlen=60), "Internet": deque(maxlen=60)}
@@ -4780,7 +4925,9 @@ def demarrer_ping(self):
     def boucle():
         cibles = (("Box", adresse_box(), 80), ("Internet", "1.1.1.1", 443))
         while True:
-            if not self.mini or not REGLAGES.get("ping_mini", True):
+            pour_la_mini = self.mini and REGLAGES.get("ping_mini", True)
+            pour_le_stream_deck = time.time() - getattr(self, "ping_demande", 0) < 10
+            if not pour_la_mini and not pour_le_stream_deck:
                 for d in self.pings.values():
                     d.clear()
                 time.sleep(2)
@@ -4935,6 +5082,7 @@ def onglet_best_of(self, page):
     self.btn_bestof = Bouton(bas, "🚀 Créer le best-of", self.creer_best_of, "principal")
     self.btn_bestof.pack(side="left")
     Bouton(bas, "📂 Ouvrir le dossier", self.ouvrir_dossier_bestof).pack(side="left", padx=8)
+    Bouton(bas, "📱 Sur le téléphone", self.bestof_au_telephone).pack(side="left")
     self.bestof_compte = libelle(bas, "", 10, GRIS)
     self.bestof_compte.pack(side="left", padx=8)
     self.bestof_info = libelle(page, "", 10, GRIS, largeur=860)
@@ -5088,6 +5236,173 @@ def ouvrir_dossier_bestof(self):
         os.startfile(dossier)
     except (OSError, AttributeError):
         pass
+
+
+# =============================================================
+#  📝 NOTES  -  un carnet par jeu (coordonnées de base, quêtes, ce qu'il reste à farmer...)
+# =============================================================
+
+FICHIER_NOTES = DOSSIER_APPLI / "notes_jeux.json"
+
+
+@methode
+def onglet_notes(self, page):
+    self.notes = charger_json(FICHIER_NOTES, {})
+    if not isinstance(self.notes, dict):
+        self.notes = {}
+    self.note_ouverte, self.note_attente = None, None
+    libelle(page, "Ton carnet par jeu", 13, TEXTE, True).pack(fill="x")
+    libelle(page, "Coordonnées de ta base, quêtes en cours, ce qu'il te reste à farmer... Tout est enregistré tout seul. "
+                  "En jeu : clic droit sur la mini-fenêtre > « Notes » pour l'ouvrir par-dessus le jeu.",
+            9, GRIS, largeur=860).pack(fill="x", pady=(2, 10))
+    corps = tk.Frame(page, bg=CARTE)
+    corps.pack(fill="both", expand=True)
+    self.liste_notes = tk.Listbox(corps, bg=FOND, fg=TEXTE, selectbackground=SURFACE, selectforeground=ACCENT,
+                                  highlightthickness=1, highlightbackground=BORD, relief="flat", font=police(10),
+                                  activestyle="none", width=30, exportselection=False)
+    self.liste_notes.pack(side="left", fill="y", padx=(0, 12))
+    self.liste_notes.bind("<<ListboxSelect>>", lambda e: self.choisir_note())
+    self.texte_note = tk.Text(corps, bg=FOND, fg=TEXTE, insertbackground=TEXTE, relief="flat", wrap="word", undo=True,
+                              font=police(11), padx=12, pady=10, highlightthickness=1, highlightbackground=BORD)
+    self.texte_note.pack(side="left", fill="both", expand=True)
+    self.texte_note.bind("<KeyRelease>", lambda e: self.prevoir_sauvegarde_notes())
+    self.info_note = libelle(page, "", 9, GRIS)
+    self.info_note.pack(fill="x", pady=(6, 0))
+
+
+@methode
+def jeux_pour_notes(self):
+    """Les jeux à proposer : ceux qui ont déjà une note, puis les jeux Steam et ceux déjà joués."""
+    jeux = [j for j, t in self.notes.items() if t.strip()]
+    for j in list(getattr(self, "jeux", {})) + [j for parties in self.temps.values() for j in parties]:
+        if j not in jeux:
+            jeux.append(j)
+    return jeux
+
+
+@methode
+def remplir_liste_notes(self):
+    if not hasattr(self, "liste_notes"):
+        return
+    self.sauver_note_ouverte()
+    jeux = self.jeux_pour_notes()
+    self.liste_notes.delete(0, "end")
+    for j in jeux:
+        self.liste_notes.insert("end", ("• " if self.notes.get(j, "").strip() else "   ") + j)
+    self.liste_notes_jeux = jeux
+    voulu = self.note_ouverte or getattr(self, "jeu_actuel", None) or (jeux[0] if jeux else None)
+    if voulu in jeux:
+        i = jeux.index(voulu)
+        self.liste_notes.selection_clear(0, "end")
+        self.liste_notes.selection_set(i)
+        self.liste_notes.see(i)
+        self.choisir_note()
+
+
+@methode
+def choisir_note(self):
+    choix = self.liste_notes.curselection()
+    if not choix:
+        return
+    self.sauver_note_ouverte()
+    jeu = self.liste_notes_jeux[choix[0]]
+    self.note_ouverte = jeu
+    self.texte_note.delete("1.0", "end")
+    self.texte_note.insert("1.0", self.notes.get(jeu, ""))
+    self.texte_note.edit_reset()
+    self.info_note.config(text=f"Notes de {jeu}")
+
+
+@methode
+def prevoir_sauvegarde_notes(self):
+    if self.note_attente:
+        self.racine.after_cancel(self.note_attente)
+    self.note_attente = self.racine.after(800, self.sauver_note_ouverte)
+
+
+@methode
+def sauver_note_ouverte(self):
+    """Recopie le texte affiché dans le carnet, puis enregistre le fichier."""
+    self.note_attente = None
+    if getattr(self, "note_ouverte", None) and hasattr(self, "texte_note"):
+        texte = self.texte_note.get("1.0", "end-1c")
+        if texte != self.notes.get(self.note_ouverte, ""):
+            self.notes[self.note_ouverte] = texte
+            self.ecrire_notes()
+
+
+@methode
+def ecrire_notes(self):
+    ecrire_json(FICHIER_NOTES, {j: t for j, t in self.notes.items() if t.strip()})
+
+
+@methode
+def notes_flottantes(self, jeu=None):
+    """Une petite fenêtre de notes par-dessus le jeu, pour le jeu en cours (ou le dernier joué)."""
+    jeu = jeu or getattr(self, "jeu_actuel", None) or (self.sessions[-1]["jeu"] if self.sessions else None)
+    if not jeu:
+        self.toast("Lance un jeu d'abord : les notes s'ouvrent pour le jeu en cours", "alerte")
+        return
+    ancienne = getattr(self, "fenetre_notes", None)
+    if ancienne is not None and ancienne.winfo_exists():
+        ancienne.fermer()
+    self.sauver_note_ouverte()
+    f = tk.Toplevel(self.racine, bg=FOND)
+    f.title(f"Notes · {jeu}")
+    f.attributes("-topmost", True)
+    try:
+        f.attributes("-alpha", 0.92)
+    except tk.TclError:
+        pass
+    position = REGLAGES.get("notes_pos")
+    f.geometry("360x300" + (f"+{position[0]}+{position[1]}" if isinstance(position, list) and len(position) == 2 else ""))
+    libelle(f, jeu, 11, ACCENT, True, fond=FOND).pack(fill="x", padx=12, pady=(10, 4))
+    zone = tk.Text(f, bg=CARTE, fg=TEXTE, insertbackground=TEXTE, relief="flat", wrap="word", undo=True,
+                   font=police(11), padx=10, pady=8)
+    zone.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+    zone.insert("1.0", self.notes.get(jeu, ""))
+    attente = {}
+
+    def sauver():
+        attente.pop("id", None)
+        self.notes[jeu] = zone.get("1.0", "end-1c")
+        self.ecrire_notes()
+        if self.note_ouverte == jeu:   # le carnet de la page Jeux suit
+            self.texte_note.delete("1.0", "end")
+            self.texte_note.insert("1.0", self.notes[jeu])
+
+    def frappe(_e):
+        if "id" in attente:
+            f.after_cancel(attente["id"])
+        attente["id"] = f.after(800, sauver)
+
+    def fermer():
+        if "id" in attente:
+            f.after_cancel(attente["id"])
+        sauver()
+        REGLAGES["notes_pos"] = [f.winfo_x(), f.winfo_y()]
+        enregistrer_reglages()
+        f.destroy()
+        self.remplir_liste_notes()
+    f.fermer = fermer
+    zone.bind("<KeyRelease>", frappe)
+    f.bind("<Escape>", lambda e: fermer())
+    f.protocol("WM_DELETE_WINDOW", fermer)
+    self.fenetre_notes = f
+    zone.focus_set()
+
+
+@methode
+def bestof_au_telephone(self):
+    """Envoie le dernier best-of au téléphone (pour TikTok), ou laisse choisir dans le dossier BestOf."""
+    dernier = getattr(self, "bestof_dernier", None)
+    if dernier and Path(dernier).is_file():
+        self.envoyer_au_telephone(dernier)
+        return
+    choisi = filedialog.askopenfilename(title="Vidéo à envoyer au téléphone", initialdir=str(DOSSIER_MEDAL / "BestOf"),
+                                        parent=self.racine)
+    if choisi:
+        self.envoyer_au_telephone(Path(choisi))
 
 
 # =============================================================
@@ -5298,6 +5613,9 @@ def page_entretien(self, cadre):
     Bouton(ranger_, "📂 Trier mes captures", self.trier_captures).pack(anchor="w")
     self.info_captures = libelle(ranger_, "", 10, GRIS)
     self.info_captures.pack(fill="x", pady=(6, 0))
+
+    # ----- Téléphone -----
+    self.onglet_telephone(onglets.ajouter("Téléphone"))
 
     # ----- Démarrage -----
     demarrage = onglets.ajouter("Démarrage")
@@ -5627,7 +5945,7 @@ def afficher_rapport(self):
         libelle(c, detail, 9, ETEINT, fond=SURFACE, largeur=150).pack(fill="x")
 
     bas = tk.Frame(self.cadre_rapport, bg=CARTE)
-    bas.pack(fill="both", expand=True, pady=(14, 0))
+    bas.pack(fill="x", pady=(14, 0))
     bas.columnconfigure(0, weight=1, uniform="b")
     bas.columnconfigure(1, weight=1, uniform="b")
     gauche = tk.Frame(bas, bg=CARTE)
@@ -5665,6 +5983,74 @@ def afficher_rapport(self):
             toile.create_text(x + pas / 2, 136, text=["lun", "mar", "mer", "jeu", "ven", "sam", "dim"][i], fill=ETEINT, font=police(9))
             if sec >= 60:
                 toile.create_text(x + pas / 2, 113 - haut, text=duree_lisible(sec), fill=TEXTE, font=police(8))
+    toile.bind("<Configure>", dessiner)
+    self.carte_heures(self.cadre_rapport)
+
+
+JOURS_COURTS = ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"]
+
+
+def heures_de_jeu(sessions, maintenant=None, semaines=4):
+    """Minutes jouées par jour de la semaine (0 = lundi) et par heure, sur les dernières semaines : grille[jour][heure]."""
+    maintenant = maintenant or time.time()
+    grille = [[0.0] * 24 for _ in range(7)]
+    for s in sessions:
+        debut, duree = s.get("debut", 0), s.get("duree", 0)
+        if not debut or debut < maintenant - semaines * 7 * 86400:
+            continue
+        t, fin = debut, debut + duree
+        while t < fin:   # on découpe la partie heure par heure (une partie de 21 h 40 à 23 h 10 compte sur 3 cases)
+            l = time.localtime(t)
+            prochaine = t + (60 - l.tm_min) * 60 - l.tm_sec
+            grille[l.tm_wday][l.tm_hour] += (min(prochaine, fin) - t) / 60
+            t = prochaine
+    return grille
+
+
+def phrase_heures(grille):
+    """« Tu joues surtout le samedi, entre 21 h et minuit. » (le créneau de 3 heures le plus joué)"""
+    if not any(any(j) for j in grille):
+        return "Pas encore assez de parties pour savoir quand tu joues."
+    jour, heure = max(((j, h) for j in range(7) for h in range(24)),
+                      key=lambda jh: sum(grille[jh[0]][(jh[1] + k) % 24] for k in range(3)))
+    noms = ["le lundi", "le mardi", "le mercredi", "le jeudi", "le vendredi", "le samedi", "le dimanche"]
+    fin = (heure + 3) % 24
+    return f"Tu joues surtout {noms[jour]}, entre {heure} h et {'minuit' if fin == 0 else f'{fin} h'}."
+
+
+def melanger(c1, c2, part):
+    """Couleur entre c1 et c2 (part = 0 : c1, part = 1 : c2)."""
+    a, b = [int(c1[i:i + 2], 16) for i in (1, 3, 5)], [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * part):02x}" for x, y in zip(a, b))
+
+
+@methode
+def carte_heures(self, parent):
+    """La carte « Quand tu joues » : une case par jour et par heure, plus c'est clair, plus tu as joué."""
+    cadre = tk.Frame(parent, bg=CARTE)
+    cadre.pack(fill="x", pady=(24, 0))
+    grille = heures_de_jeu(getattr(self, "sessions", []))
+    tete = tk.Frame(cadre, bg=CARTE)
+    tete.pack(fill="x", pady=(0, 6))
+    petit_titre(tete, "Quand tu joues (4 dernières semaines)").pack(side="left")
+    libelle(tete, phrase_heures(grille), 9, GRIS).pack(side="right")
+    toile = tk.Canvas(cadre, bg=CARTE, height=7 * 15 + 18, highlightthickness=0)
+    toile.pack(fill="x")
+    plus = max(max(j) for j in grille) or 1
+
+    def dessiner(_evt=None):
+        toile.delete("all")
+        larg = max(toile.winfo_width(), 400)
+        pas = (larg - 40) / 24
+        for j in range(7):
+            toile.create_text(0, j * 15 + 7, text=JOURS_COURTS[j], fill=ETEINT, font=police(8), anchor="w")
+            for h in range(24):
+                minutes = grille[j][h]
+                couleur = melanger(PISTE, ACCENT, 0.25 + 0.75 * minutes / plus) if minutes >= 1 else PISTE
+                x = 40 + h * pas
+                toile.create_rectangle(x + 1, j * 15 + 1, x + pas - 1, j * 15 + 13, fill=couleur, width=0)
+        for h in range(0, 24, 3):
+            toile.create_text(40 + h * pas + 1, 7 * 15 + 9, text=f"{h} h", fill=ETEINT, font=police(8), anchor="w")
     toile.bind("<Configure>", dessiner)
 
 
@@ -5911,6 +6297,146 @@ def sauver_reglages(self):
 
 
 # =============================================================
+#  📱 ENVOYER AU TÉLÉPHONE  -  un QR code, et le fichier part sur ton Samsung par le Wi-Fi
+# =============================================================
+import secrets
+import urllib.parse
+
+ENVOI_DUREE_MAX = 10 * 60   # secondes : au-delà, le partage s'arrête tout seul
+
+
+def ip_locale():
+    """L'adresse du PC sur le Wi-Fi de la maison (aucun paquet n'est envoyé)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("192.168.1.1", 9))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def partager_fichier(fichier, quand_fini):
+    """Petit serveur qui ne donne QUE ce fichier, et seulement à qui a le lien secret. Renvoie (serveur, lien)."""
+    chemin = f"/{secrets.token_urlsafe(8)}/{urllib.parse.quote(fichier.name)}"
+
+    class Gestion(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != chemin:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(fichier.stat().st_size))
+            self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + urllib.parse.quote(fichier.name))
+            self.end_headers()
+            try:
+                with open(fichier, "rb") as f:
+                    while bloc := f.read(1024 * 256):
+                        self.wfile.write(bloc)
+            except OSError:
+                return   # téléchargement coupé : on attend le suivant
+            quand_fini()
+
+        def log_message(self, *args):
+            pass
+
+    serveur = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Gestion)
+    serveur.daemon_threads = True
+    threading.Thread(target=serveur.serve_forever, daemon=True).start()
+    return serveur, f"http://{ip_locale()}:{serveur.server_address[1]}{chemin}"
+
+
+@methode
+def onglet_telephone(self, page):
+    libelle(page, "Envoyer un fichier au téléphone", 13, TEXTE, True).pack(fill="x")
+    libelle(page, "Choisis un fichier (clip, capture, PDF...), scanne le QR code avec l'appareil photo du téléphone : il se "
+                  "télécharge. Même Wi-Fi que le PC, rien ne passe par internet.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 0))
+    libelle(page, "Le partage s'arrête dès que le fichier est envoyé, ou au bout de 10 minutes.", 9, GRIS,
+            largeur=860).pack(fill="x", pady=(0, 8))
+    Bouton(page, "📱 Choisir un fichier", lambda: self.envoyer_au_telephone()).pack(anchor="w")
+    libelle(page, "La première fois, Windows peut demander d'autoriser Python sur le réseau : réponds oui, pour le réseau privé "
+                  "seulement.", 9, ETEINT, largeur=860).pack(fill="x", pady=(10, 0))
+
+
+@methode
+def envoyer_au_telephone(self, fichier=None):
+    if fichier is None:
+        choisi = filedialog.askopenfilename(title="Fichier à envoyer au téléphone", parent=self.racine)
+        if not choisi:
+            return
+        fichier = Path(choisi)
+    fichier = Path(fichier)
+    if not fichier.is_file():
+        self.toast("Ce fichier n'existe plus", "alerte")
+        return
+
+    def travail():   # la librairie qui dessine les QR codes, installée une fois
+        try:
+            import qrcode
+        except ImportError:
+            if not installer_paquets("qrcode"):
+                raise RuntimeError("Installation ratée. Dans PowerShell : python -m pip install qrcode")
+            import qrcode
+        qr = qrcode.QRCode(border=2)
+        return qr
+
+    def ensuite(qr):
+        if isinstance(qr, Exception):
+            self.toast(str(qr), "alerte")
+            return
+        self.fenetre_qr(fichier, qr)
+    self.en_fond(travail, ensuite)
+
+
+@methode
+def fenetre_qr(self, fichier, qr):
+    envoye = threading.Event()   # le serveur tourne dans un autre fil : il lève ce drapeau, la fenêtre le surveille
+    serveur, lien = partager_fichier(fichier, envoye.set)
+    qr.add_data(lien)
+    qr.make(fit=True)
+    cases = qr.get_matrix()
+    f = tk.Toplevel(self.racine, bg=CARTE, padx=20, pady=16)
+    f.title("Envoyer au téléphone")
+    f.attributes("-topmost", True)
+    f.resizable(False, False)
+    libelle(f, "Scanne avec l'appareil photo du téléphone", 12, TEXTE, True).pack()
+    libelle(f, f"{fichier.name}  ·  {taille_lisible(fichier.stat().st_size)}", 9, GRIS).pack(pady=(2, 10))
+    taille = max(4, 280 // len(cases))
+    toile = tk.Canvas(f, width=len(cases) * taille, height=len(cases) * taille, bg="white", highlightthickness=0)
+    toile.pack()
+    for y, ligne in enumerate(cases):
+        for x, noir in enumerate(ligne):
+            if noir:
+                toile.create_rectangle(x * taille, y * taille, (x + 1) * taille, (y + 1) * taille, fill="black", outline="")
+    etat = libelle(f, "Même Wi-Fi que le PC. S'arrête tout seul dans 10 min.", 9, GRIS)
+    etat.pack(pady=(10, 0))
+    debut = time.time()
+
+    def fermer():
+        serveur.shutdown()
+        serveur.server_close()
+        if f.winfo_exists():
+            f.destroy()
+
+    def surveiller():
+        if not f.winfo_exists():
+            return
+        if envoye.is_set():
+            etat.config(text="✓ Fichier envoyé ! Cette fenêtre se ferme toute seule.", fg=VERT)
+            self.racine.after(4000, fermer)
+        elif time.time() - debut > ENVOI_DUREE_MAX:
+            fermer()
+        else:
+            self.racine.after(300, surveiller)
+    f.protocol("WM_DELETE_WINDOW", fermer)
+    f.bind("<Escape>", lambda e: fermer())
+    self.fenetre_envoi = (f, lien, envoye)
+    surveiller()
+
+
+# =============================================================
 #  📡 LE PETIT SERVEUR
 #  Il ne répond qu'à ce PC (adresse 127.0.0.1) : c'est le plugin Stream Deck
 #  qui lui parle. Il refuse aussi les pages web ouvertes dans le navigateur
@@ -5965,6 +6491,8 @@ class ServeurLocal(http.server.BaseHTTPRequestHandler):
             if self.local():
                 self.app.dernier_appel_local = time.time()   # le Stream Deck vient de passer : il est bien relié
             self.repondre(200, self.app.etat_pour_api())
+        elif self.path == "/api/ping":
+            self.repondre(200, self.app.ping_pour_api())
         elif self.path == "/api/profils":
             self.repondre(200, {"profils": list(REGLAGES["profils"]), "actif": REGLAGES.get("profil_actif")})
         else:

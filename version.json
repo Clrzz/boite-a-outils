@@ -1,6 +1,6 @@
 {
-  "version": "3.4.1",
-  "plugin": "1.4.7",
-  "notes": "La mini-fenêtre est plus petite et plus discrète. Clic droit dessus pour régler la transparence (jusqu'à « Fond invisible »), la taille, la disposition et les chiffres affichés. Elle se déplace partout, même sur ton 2e écran.",
-  "sha256": "5871b00b40960c28014766dccf232ea9ef9923526c489b4ed94576cc351d68d4"
+  "version": "3.5.0",
+  "plugin": "1.4.8",
+  "notes": "Jeux > Notes : un carnet par jeu, aussi en petite fenêtre par-dessus le jeu. Santé du PC > Souris et clavier : le test du clic fantôme. Entretien > Téléphone : envoie un fichier sur ton téléphone avec un QR code. Rapport : la carte de tes heures de jeu. Stream Deck : touche Ping (réinstalle le plugin dans Réglages > Stream Deck).",
+  "sha256": "0273809fba768682f14d46917404875389490a7c59e7cc37aa422900cb166d73"
 }
