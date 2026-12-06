@@ -92,9 +92,6 @@ REGLAGES_DEFAUT = {
     "mini_taille": "Petite",     # Petite ou Normale
     "mini_sens": "En ligne",     # En ligne ou En colonne
     "mini_caches": [],           # chiffres masqués : cpu, gpu, charge, vram, ram, ping, partie
-    "prix_kwh_centimes": 20,     # prix de l'électricité, pour le coût de chaque partie
-    "rappel_pause_min": 120,     # rappel de pause toutes les X minutes de jeu (0 = jamais)
-    "jeux_gardes": [],           # jeux à ne pas proposer dans « Jeux qui dorment »
 }
 REGLAGES = dict(REGLAGES_DEFAUT)
 
@@ -2807,9 +2804,7 @@ class BoiteAOutils:
         partie = getattr(self, "partie", None)
         if partie:
             minutes = int(time.time() - partie["debut"]) // 60
-            pause = time.time() < getattr(self, "pause_jusqua", 0)   # juste après un rappel de pause
-            self.mini_valeurs["partie"].config(text=f"{minutes // 60}h{minutes % 60:02d}", fg=ORANGE if pause else VERT)
-            self.mini_noms["partie"].config(text="PAUSE ?" if pause else "PARTIE", fg=ORANGE if pause else GRIS)
+            self.mini_valeurs["partie"].config(text=f"{minutes // 60}h{minutes % 60:02d}")
         self.placer_blocs_mini()
 
     # ---------- icône près de l'horloge ----------
@@ -4433,13 +4428,11 @@ def page_jeux(self, cadre):
     # ----- Sessions -----
     sessions = onglets.ajouter("Sessions")
     libelle(sessions, "Tes dernières parties", 13, TEXTE, True).pack(fill="x")
-    libelle(sessions, "À la fin de chaque partie, la boîte à outils note sa durée, les températures les plus hautes atteintes, "
-                      "et ce que la partie a coûté en électricité (estimé avec la consommation mesurée du processeur et de la carte "
-                      "graphique, sans l'écran). Le prix du kWh se règle dans Réglages > Jeux.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 8))
-    self.liste_sessions = ttk.Treeview(sessions, columns=("jeu", "quand", "duree", "cpu", "gpu", "cout"), show="headings", height=14, selectmode="none")
-    for col, titre, larg, ancre in (("jeu", "Jeu", 240, "w"), ("quand", "Quand", 150, "w"), ("duree", "Durée", 90, "e"),
-                                    ("cpu", "Processeur max", 120, "e"), ("gpu", "Carte graphique max", 140, "e"),
-                                    ("cout", "Électricité", 100, "e")):
+    libelle(sessions, "À la fin de chaque partie, la boîte à outils note sa durée et les températures les plus hautes atteintes. "
+                      "Pratique pour repérer un jeu qui fait trop chauffer le PC.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 8))
+    self.liste_sessions = ttk.Treeview(sessions, columns=("jeu", "quand", "duree", "cpu", "gpu"), show="headings", height=14, selectmode="none")
+    for col, titre, larg, ancre in (("jeu", "Jeu", 260, "w"), ("quand", "Quand", 160, "w"), ("duree", "Durée", 100, "e"),
+                                    ("cpu", "Processeur max", 130, "e"), ("gpu", "Carte graphique max", 150, "e")):
         self.liste_sessions.heading(col, text=titre, anchor=ancre)
         self.liste_sessions.column(col, width=larg, anchor=ancre)
     self.liste_sessions.pack(fill="both", expand=True)
@@ -4606,7 +4599,7 @@ def suivre_jeu(self):
 
 @methode
 def debut_partie(self, jeu):
-    self.partie = {"jeu": jeu, "debut": time.time(), "cpu_max": 0, "gpu_max": 0, "wh": 0.0, "releve": time.time()}
+    self.partie = {"jeu": jeu, "debut": time.time(), "cpu_max": 0, "gpu_max": 0}
     if REGLAGES.get("mini_en_jeu", True) and not self.mini:
         self.ouvrir_mini(retenir=False)   # s'ouvre pour la partie, se range à la fin
     profil = REGLAGES.get("profil_en_jeu", "Jeu")
@@ -4624,34 +4617,6 @@ def noter_partie(self, cpu, gpu):
     if partie:
         partie["cpu_max"] = max(partie["cpu_max"], cpu or 0)
         partie["gpu_max"] = max(partie["gpu_max"], gpu or 0)
-        maintenant = time.time()
-        ecart = max(0, min(maintenant - partie.get("releve", maintenant), 10))   # entre 0 et 10 s (PC qui rame, heure changée)
-        partie["releve"] = maintenant
-        watts = watts_du_pc(getattr(self, "dernieres_mesures", None))
-        if watts:
-            partie["wh"] = partie.get("wh", 0.0) + watts * ecart / 3600
-        rappel = REGLAGES.get("rappel_pause_min", 120)
-        if rappel:
-            palier = int((maintenant - partie["debut"]) // (rappel * 60))   # combien de rappels on aurait dû faire
-            if palier > partie.get("pauses", 0):
-                partie["pauses"] = palier
-                self.rappel_pause(partie, palier * rappel)
-
-
-CONSEILS_PAUSE = ("Bois un verre d'eau et lève-toi 5 minutes : ton dos te dira merci.",
-                  "Regarde au loin quelques secondes : tes yeux en ont besoin après tout ce temps d'écran.",
-                  "Petite pause ? Étire-toi, bois un coup, et tu reviens plus concentré.")
-
-
-@methode
-def rappel_pause(self, partie, minutes):
-    """Rappel discret : une bulle, et la mini-fenêtre affiche « PAUSE ? » en orange pendant 90 secondes."""
-    duree = f"{minutes // 60} h" + (f" {minutes % 60:02d}" if minutes % 60 else "")
-    conseil = CONSEILS_PAUSE[(partie.get("pauses", 1) - 1) % len(CONSEILS_PAUSE)]
-    self.notifier(f"{duree} sur {partie['jeu']}", conseil, "info", cle=f"pause {partie['debut']} {minutes}", silence=0)
-    self.pause_jusqua = time.time() + 90
-    if self.mini:
-        self.maj_mini()
 
 
 @methode
@@ -4670,46 +4635,15 @@ def fin_partie(self):
     duree = time.time() - partie["debut"]
     if duree < 120:   # moins de 2 minutes : ce n'était pas vraiment une partie
         return
-    session = {"jeu": partie["jeu"], "debut": partie["debut"], "duree": duree,
-               "cpu_max": partie["cpu_max"], "gpu_max": partie["gpu_max"]}
-    if partie.get("wh"):
-        session["wh"] = round(partie["wh"], 1)
-    self.sessions.append(session)
+    self.sessions.append({"jeu": partie["jeu"], "debut": partie["debut"], "duree": duree,
+                          "cpu_max": partie["cpu_max"], "gpu_max": partie["gpu_max"]})
     self.sessions = self.sessions[-200:]
     ecrire_json(FICHIER_SESSIONS, self.sessions)
     self.afficher_sessions()
     self.remplir_liste_jeux()
     temps = " · ".join(f"{nom} max {v:.0f} °C" for nom, v in (("processeur", partie["cpu_max"]), ("carte graphique", partie["gpu_max"])) if v)
-    cout = f" · ≈ {euros(cout_electricite(session['wh']))} d'électricité" if session.get("wh") else ""
-    self.notifier(f"Partie terminée : {partie['jeu']}", f"{duree_lisible(duree)} de jeu" + (f" · {temps}" if temps else "") + cout,
+    self.notifier(f"Partie terminée : {partie['jeu']}", f"{duree_lisible(duree)} de jeu" + (f" · {temps}" if temps else ""),
                   "info", lambda: self.aller_a("Jeux", "Sessions"), cle=f"partie {partie['debut']}")
-
-
-RESTE_DU_PC = 45      # W : carte mère, mémoire, disques, ventilateurs (ce que les capteurs ne mesurent pas)
-RENDEMENT_ALIM = 0.9  # ton alimentation Corsair 850e : environ 90 % de l'énergie arrive au PC, le reste part en chaleur
-
-
-def watts_du_pc(m):
-    """Ce que le PC tire à la prise (sans l'écran), estimé avec les capteurs du processeur et de la carte graphique."""
-    if not m:
-        return None
-    watts = m.get("watts") or {}
-    cpu = watts.get("Processeur")
-    gpu = watts.get("Carte graphique")
-    if gpu is None and m.get("gpu") and len(m["gpu"]) > 3:
-        gpu = m["gpu"][3]
-    if cpu is None and gpu is None:
-        return None
-    return ((cpu or 0) + (gpu or 0) + RESTE_DU_PC) / RENDEMENT_ALIM
-
-
-def cout_electricite(wh):
-    """Prix (en euros) de `wh` wattheures, avec le prix du kWh choisi dans les réglages."""
-    return wh / 1000 * REGLAGES.get("prix_kwh_centimes", 20) / 100
-
-
-def euros(montant):
-    return (f"{montant:.2f} €" if montant < 10 else f"{montant:.0f} €").replace(".", ",")
 
 
 @methode
@@ -4718,17 +4652,10 @@ def afficher_sessions(self):
     for s in reversed(self.sessions[-60:]):
         self.liste_sessions.insert("", "end", values=(
             s.get("jeu", "?"), quand_lisible(s.get("debut", 0)), duree_lisible(s.get("duree", 0)),
-            f"{s['cpu_max']:.0f} °C" if s.get("cpu_max") else "-", f"{s['gpu_max']:.0f} °C" if s.get("gpu_max") else "-",
-            f"≈ {euros(cout_electricite(s['wh']))}" if s.get("wh") else "-"))
+            f"{s['cpu_max']:.0f} °C" if s.get("cpu_max") else "-", f"{s['gpu_max']:.0f} °C" if s.get("gpu_max") else "-"))
     if self.sessions:
         total = sum(s.get("duree", 0) for s in self.sessions)
-        texte = pluriel(f"{len(self.sessions)} partie(s) enregistrée(s), {duree_lisible(total)} au total.", len(self.sessions))
-        mois = time.strftime("%Y-%m")
-        wh_mois = sum(s.get("wh", 0) for s in self.sessions if time.strftime("%Y-%m", time.localtime(s.get("debut", 0))) == mois)
-        if wh_mois:
-            kwh = f"{wh_mois / 1000:.1f}".replace(".", ",")
-            texte += f"  Électricité de tes parties ce mois-ci : ≈ {euros(cout_electricite(wh_mois))} ({kwh} kWh, écran non compté)."
-        self.info_sessions.config(text=texte)
+        self.info_sessions.config(text=pluriel(f"{len(self.sessions)} partie(s) enregistrée(s), {duree_lisible(total)} au total.", len(self.sessions)))
     else:
         self.info_sessions.config(text="Aucune partie enregistrée pour l'instant. Lance un jeu : le résumé arrivera ici à la fin.")
 
@@ -5347,119 +5274,6 @@ def notes_flottantes(self, jeu=None):
     zone.focus_set()
 
 
-# ---------- JEUX QUI DORMENT ----------
-JOURS_DORMANT = 60    # un jeu « dort » s'il n'a pas été lancé depuis 60 jours
-
-
-def dossier_steam():
-    try:
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as cle:
-            return Path(winreg.QueryValueEx(cle, "SteamPath")[0])
-    except (ImportError, OSError):
-        return None
-
-
-def manifestes_steam():
-    """Chaque jeu Steam installé : nom, numéro, place sur le disque, dernière fois lancé (selon Steam), disque."""
-    steam = dossier_steam()
-    if not steam:
-        return []
-    bibliotheques = {steam}
-    vdf = steam / "steamapps" / "libraryfolders.vdf"
-    if vdf.exists():
-        for chemin in re.findall(r'"path"\s+"([^"]+)"', vdf.read_text(encoding="utf-8", errors="ignore")):
-            bibliotheques.add(Path(chemin.replace("\\\\", "\\")))
-    jeux = []
-    for dossier in bibliotheques:
-        for fiche in (dossier / "steamapps").glob("appmanifest_*.acf"):
-            try:
-                texte = fiche.read_text(encoding="utf-8", errors="ignore")
-            except OSError:
-                continue
-            valeurs = {}
-            for cle, valeur in re.findall(r'"(appid|name|SizeOnDisk|LastPlayed|LastUpdated)"\s+"([^"]*)"', texte):
-                valeurs.setdefault(cle, valeur)   # le premier trouvé = celui du jeu
-            nom = valeurs.get("name")
-            if not nom or any(mot in nom for mot in MOTS_EXCLUS):
-                continue
-            entier = lambda cle: int(valeurs[cle]) if valeurs.get(cle, "").isdigit() else 0
-            jeux.append({"nom": nom, "appid": entier("appid"), "taille": entier("SizeOnDisk"), "lance": entier("LastPlayed"),
-                         "installe": entier("LastUpdated"), "disque": str(dossier)[:2].upper()})
-    return jeux
-
-
-def jeux_dormants(jeux, temps, maintenant=None, jours=JOURS_DORMANT):
-    """Les jeux pas lancés depuis `jours` jours (d'après Steam et le temps de jeu de la boîte), du plus gros au plus petit."""
-    maintenant = maintenant or time.time()
-    dernier_jour = {}
-    for jour, parties in (temps or {}).items():
-        for nom in parties:
-            dernier_jour[nom] = max(dernier_jour.get(nom, ""), jour)
-    resultat = []
-    for j in jeux:
-        dernier = j["lance"]
-        if j["nom"] in dernier_jour:
-            dernier = max(dernier, time.mktime(time.strptime(dernier_jour[j["nom"]], "%Y-%m-%d")) + 86399)
-        reference = dernier or j["installe"]   # jamais lancé : on compte depuis l'installation
-        if reference and maintenant - reference < jours * 86400:
-            continue
-        resultat.append(dict(j, jours=int((maintenant - dernier) // 86400) if dernier else None))
-    return sorted(resultat, key=lambda j: -j["taille"])
-
-
-@methode
-def onglet_jeux_dormants(self, page):
-    libelle(page, "Jeux qui dorment", 13, TEXTE, True).pack(fill="x")
-    libelle(page, f"Tes jeux Steam pas lancés depuis plus de {JOURS_DORMANT} jours, du plus gros au plus petit. "
-                  "« Désinstaller » ouvre la fenêtre de Steam : c'est lui qui demande confirmation, "
-                  "et tu pourras toujours retélécharger le jeu.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 8))
-    Bouton(page, "🔍 Chercher", self.chercher_jeux_dormants).pack(anchor="w")
-    self.info_dormants = libelle(page, "", 11, VERT, True)
-    self.info_dormants.pack(fill="x", pady=(10, 4))
-    self.cadre_dormants = tk.Frame(page, bg=CARTE)
-    self.cadre_dormants.pack(fill="x")
-
-
-@methode
-def chercher_jeux_dormants(self):
-    self.info_dormants.config(text="Je regarde tes jeux Steam…", fg=GRIS)
-
-    def ensuite(jeux):
-        for w in self.cadre_dormants.winfo_children():
-            w.destroy()
-        if isinstance(jeux, Exception) or not jeux:
-            self.info_dormants.config(text="Steam introuvable sur ce PC.", fg=ORANGE)
-            return
-        gardes = REGLAGES.get("jeux_gardes", [])
-        dormants = [j for j in jeux_dormants(jeux, self.temps) if j["nom"] not in gardes]
-        if not dormants:
-            self.info_dormants.config(text=f"Aucun jeu ne dort : tu as lancé tous tes jeux ces {JOURS_DORMANT} derniers jours.", fg=VERT)
-            return
-        total = sum(j["taille"] for j in dormants)
-        combien = "1 jeu qui dort" if len(dormants) == 1 else f"{len(dormants)} jeux qui dorment"
-        self.info_dormants.config(text=f"{combien} : {taille_lisible(total)} à récupérer", fg=VERT)
-        for j in dormants[:12]:
-            ligne = tk.Frame(self.cadre_dormants, bg=CARTE)
-            ligne.pack(fill="x", pady=3)
-            textes = tk.Frame(ligne, bg=CARTE)
-            textes.pack(side="left", fill="x", expand=True)
-            libelle(textes, j["nom"], 10, TEXTE, True).pack(fill="x")
-            quand = f"pas lancé depuis {j['jours']} jours" if j["jours"] is not None else "jamais lancé"
-            libelle(textes, f"{j['disque']}  ·  {taille_lisible(j['taille'])}  ·  {quand}", 9, GRIS).pack(fill="x")
-            Bouton(ligne, "Désinstaller", lambda a=j["appid"]: os.startfile(f"steam://uninstall/{a}"), petit=True).pack(side="right")
-            Bouton(ligne, "Garder", lambda n=j["nom"]: self.garder_jeu(n), petit=True).pack(side="right", padx=6)
-    self.en_fond(manifestes_steam, ensuite)
-
-
-@methode
-def garder_jeu(self, nom):
-    """« Garder » : le jeu ne sera plus proposé ici (par exemple GTA V Legacy pour FiveM)."""
-    REGLAGES["jeux_gardes"] = sorted(set(REGLAGES.get("jeux_gardes", [])) | {nom})
-    enregistrer_reglages()
-    self.chercher_jeux_dormants()
-
-
 # =============================================================
 #  🎛 PROFILS  -  Jeu / Travail / Silence en un clic
 # =============================================================
@@ -5668,9 +5482,6 @@ def page_entretien(self, cadre):
     Bouton(ranger_, "📂 Trier mes captures", self.trier_captures).pack(anchor="w")
     self.info_captures = libelle(ranger_, "", 10, GRIS)
     self.info_captures.pack(fill="x", pady=(6, 0))
-
-    # ----- Jeux qui dorment -----
-    self.onglet_jeux_dormants(onglets.ajouter("Jeux qui dorment"))
 
     # ----- Démarrage -----
     demarrage = onglets.ajouter("Démarrage")
@@ -6253,10 +6064,6 @@ def page_reglages(self, cadre):
     ligne(jeux, "auto_profil", "oui_non", "Changer de profil tout seul quand un jeu démarre",
           "Le profil choisi s'active (sans ouvrir d'appli), et le profil d'avant revient quand tu quittes le jeu.")
     ligne(jeux, "profil_en_jeu", "choix", "Profil à activer en jeu", "", list(REGLAGES.get("profils", {})) or ["Jeu"])
-    ligne(jeux, "prix_kwh_centimes", "nombre", "Prix du kWh d'électricité (centimes)",
-          "Sert à estimer ce que coûte chaque partie (Jeux > Sessions). Le prix exact est sur ta facture, souvent autour de 20 centimes.")
-    ligne(jeux, "rappel_pause_min", "nombre", "Rappel de pause (toutes les X minutes de jeu)",
-          "Une bulle et la mini-fenêtre te proposent de boire un coup et de te lever 5 minutes. 0 = jamais.")
     petit_titre(jeux, "Mini-fenêtre").pack(fill="x", pady=(14, 2))
     ligne(jeux, "mini_en_jeu", "oui_non", "Ouvrir la mini-fenêtre pendant les parties",
           "Températures, charge et VRAM de la carte graphique, durée de la partie. Elle se range toute seule à la fin.")
@@ -6311,8 +6118,7 @@ def page_reglages(self, cadre):
 @methode
 def sauver_reglages(self):
     nouveaux = {}
-    limites = {"alerte_cpu": (50, 105), "alerte_gpu": (50, 100), "alerte_disque": (50, 99), "seuil_place": (1, 500), "prix_kwh_centimes": (5, 100),
-               "rappel_pause_min": (0, 600)}
+    limites = {"alerte_cpu": (50, 105), "alerte_gpu": (50, 100), "alerte_disque": (50, 99), "seuil_place": (1, 500)}
     for cle, (sorte, w) in self.champs_reglages.items():
         if sorte == "oui_non":
             nouveaux[cle] = w.get()
