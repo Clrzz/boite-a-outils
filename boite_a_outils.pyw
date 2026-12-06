@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.4.1"
+VERSION = "3.5.0"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -2139,6 +2139,13 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.5.0", "Notes, souris et téléphone", [
+        "Jeux > Notes : un carnet par jeu (base ARK, codes, trucs à faire), enregistré tout seul. En jeu : clic droit sur la mini-fenêtre > « Notes de <jeu> »",
+        "Santé du PC > Souris et clavier : le test du clic fantôme (bouton ou touche qui double-clique tout seul)",
+        "Entretien > Téléphone : envoie un fichier sur ton téléphone en scannant un QR code (même Wi-Fi). Aussi dans Jeux > Best-of",
+        "Rapport : « Quand tu joues », la carte de tes heures de jeu sur 4 semaines",
+        "Stream Deck : nouvelle touche « Ping » (plugin 1.4.8, à réinstaller dans Réglages > Stream Deck)",
+    ]),
     ("3.4.1", "Une mini-fenêtre plus discrète", [
         "Plus petite et plus transparente par défaut. Elle redevient bien visible quand la souris passe dessus",
         "Clic droit dessus pour tout régler tout de suite : transparence (jusqu'à « Fond invisible », juste les chiffres), taille, en ligne ou en colonne, et les chiffres à afficher",
@@ -3940,6 +3947,9 @@ def page_sante(self, cadre):
     self.points_diagnostic = []
     onglets.quand_change = lambda nom: nom == "Diagnostic" and self.lancer_diagnostic()
 
+    # ----- Souris et clavier -----
+    self.onglet_clics(onglets.ajouter("Souris et clavier"))
+
     self.racine.after(3000, self.verifier_maj)
     self.racine.after(4000, self.verifier_disques)
     self.racine.after(5000, self.verifier_pilotes)
@@ -4342,6 +4352,113 @@ def copier_diagnostic(self):
     self.racine.clipboard_clear()
     self.racine.clipboard_append("\n".join(lignes))
     self.toast("Rapport copié : tu peux le coller où tu veux (Ctrl+V)")
+
+
+# =============================================================
+#  🖱 SOURIS ET CLAVIER  -  le test du clic fantôme
+# =============================================================
+SEUIL_REBOND = 0.045   # s : deux appuis du même bouton plus rapprochés que ça = impossible à la main
+BOUTONS_SOURIS = {1: "Clic gauche", 2: "Clic molette", 3: "Clic droit", 4: "Bouton côté 1", 5: "Bouton côté 2"}
+
+
+class CompteurClics:
+    """Pour chaque bouton ou touche : nombre d'appuis, clics fantômes, plus petit écart entre deux appuis."""
+
+    def __init__(self):
+        self.stats, self.dernier_appui, self.relache = {}, {}, {}
+
+    def appui(self, nom, t):
+        if self.relache.get(nom) is False:   # touche maintenue : c'est la répétition du clavier, pas un vrai appui
+            return False
+        s = self.stats.setdefault(nom, {"appuis": 0, "fantomes": 0, "ecart_min": None})
+        s["appuis"] += 1
+        fantome = False
+        if nom in self.dernier_appui:
+            ecart = t - self.dernier_appui[nom]
+            s["ecart_min"] = ecart if s["ecart_min"] is None else min(s["ecart_min"], ecart)
+            if ecart < SEUIL_REBOND:
+                s["fantomes"] += 1
+                fantome = True
+        self.dernier_appui[nom], self.relache[nom] = t, False
+        return fantome
+
+    def relachement(self, nom):
+        self.relache[nom] = True
+
+    def verdict(self):
+        malades = [n for n, s in self.stats.items() if s["fantomes"]]
+        if not self.stats:
+            return "Clique dans la zone ou tape sur ton clavier pour commencer.", GRIS
+        if not malades:
+            return "Aucun clic fantôme : tout va bien.", VERT
+        return (f"Clic fantôme sur : {', '.join(malades)}. Le switch rebondit : souffle à l'air sec dedans, "
+                "et si ça continue, garantie ou changement du switch."), ROUGE
+
+
+@methode
+def onglet_clics(self, page):
+    libelle(page, "Test du clic fantôme", 13, TEXTE, True).pack(fill="x")
+    libelle(page, "Ta souris double-clique toute seule ? Une touche s'écrit deux fois ? Clique normalement dans la zone avec "
+                  "chaque bouton (une trentaine de fois) et tape sur les touches suspectes. Personne ne peut appuyer deux fois "
+                  "en moins de 45 ms : si ça arrive, c'est un clic fantôme.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 8))
+    self.zone_clics = tk.Canvas(page, height=150, bg=SURFACE, highlightthickness=1, highlightbackground=BORD, cursor="crosshair")
+    self.zone_clics.pack(fill="x")
+    self.zone_clics.bind("<ButtonPress>", self.clic_test)
+    self.zone_clics.bind("<ButtonRelease>", lambda e: self.compteur_clics.relachement(BOUTONS_SOURIS.get(e.num, f"Bouton {e.num}")))
+    self.zone_clics.bind("<Enter>", lambda e: self.zone_clics.focus_set())   # le clavier compte quand la souris est dans la zone
+    self.zone_clics.bind("<KeyPress>", self.touche_test)
+    self.zone_clics.bind("<KeyRelease>", lambda e: self.compteur_clics.relachement(f"Touche {nom_touche(e)}"))
+    self.tableau_clics = tk.Frame(page, bg=CARTE)
+    self.tableau_clics.pack(fill="x", pady=(10, 0))
+    bas = tk.Frame(page, bg=CARTE)
+    bas.pack(fill="x", pady=(8, 0))
+    Bouton(bas, "🔄 Recommencer", self.recommencer_test_clics, petit=True).pack(side="left")
+    self.verdict_clics = libelle(bas, "", 10, GRIS, True, largeur=700)
+    self.verdict_clics.pack(side="left", padx=12)
+    self.recommencer_test_clics()
+
+
+def nom_touche(e):
+    return e.keysym.upper() if len(e.keysym) == 1 else e.keysym
+
+
+@methode
+def clic_test(self, e):
+    fantome = self.compteur_clics.appui(BOUTONS_SOURIS.get(e.num, f"Bouton {e.num}"), time.perf_counter())
+    self.zone_clics.delete("aide")
+    r = 9 if fantome else 4
+    self.zone_clics.create_oval(e.x - r, e.y - r, e.x + r, e.y + r, fill=ROUGE if fantome else ACCENT, width=0)
+    self.afficher_test_clics()
+
+
+@methode
+def touche_test(self, e):
+    self.compteur_clics.appui(f"Touche {nom_touche(e)}", time.perf_counter())
+    self.afficher_test_clics()
+
+
+@methode
+def recommencer_test_clics(self):
+    self.compteur_clics = CompteurClics()
+    self.zone_clics.delete("all")
+    self.zone_clics.update_idletasks()
+    self.zone_clics.create_text(max(self.zone_clics.winfo_width(), 400) // 2, 75, text="Clique ici", fill=GRIS, font=police(12), tags="aide")
+    self.afficher_test_clics()
+
+
+@methode
+def afficher_test_clics(self):
+    vider(self.tableau_clics)
+    for i, titre in enumerate(("Bouton / touche", "Appuis", "Clics fantômes", "Plus rapide")):
+        libelle(self.tableau_clics, titre, 9, GRIS, True).grid(row=0, column=i, sticky="w", padx=(0, 28))
+    for ligne, (nom, s) in enumerate(sorted(self.compteur_clics.stats.items(), key=lambda kv: -kv[1]["fantomes"]), start=1):
+        couleur = ROUGE if s["fantomes"] else TEXTE
+        ecart = f"{s['ecart_min'] * 1000:.0f} ms" if s["ecart_min"] is not None else "--"
+        for i, valeur in enumerate((nom, s["appuis"], s["fantomes"], ecart)):
+            libelle(self.tableau_clics, str(valeur), 10, couleur if i != 3 else GRIS, i == 2 and bool(s["fantomes"])).grid(
+                row=ligne, column=i, sticky="w", padx=(0, 28))
+    texte, couleur = self.compteur_clics.verdict()
+    self.verdict_clics.config(text=texte, fg=couleur)
 
 
 # =============================================================
@@ -4965,6 +5082,7 @@ def onglet_best_of(self, page):
     self.btn_bestof = Bouton(bas, "🚀 Créer le best-of", self.creer_best_of, "principal")
     self.btn_bestof.pack(side="left")
     Bouton(bas, "📂 Ouvrir le dossier", self.ouvrir_dossier_bestof).pack(side="left", padx=8)
+    Bouton(bas, "📱 Sur le téléphone", self.bestof_au_telephone).pack(side="left")
     self.bestof_compte = libelle(bas, "", 10, GRIS)
     self.bestof_compte.pack(side="left", padx=8)
     self.bestof_info = libelle(page, "", 10, GRIS, largeur=860)
@@ -5274,6 +5392,19 @@ def notes_flottantes(self, jeu=None):
     zone.focus_set()
 
 
+@methode
+def bestof_au_telephone(self):
+    """Envoie le dernier best-of au téléphone (pour TikTok), ou laisse choisir dans le dossier BestOf."""
+    dernier = getattr(self, "bestof_dernier", None)
+    if dernier and Path(dernier).is_file():
+        self.envoyer_au_telephone(dernier)
+        return
+    choisi = filedialog.askopenfilename(title="Vidéo à envoyer au téléphone", initialdir=str(DOSSIER_MEDAL / "BestOf"),
+                                        parent=self.racine)
+    if choisi:
+        self.envoyer_au_telephone(Path(choisi))
+
+
 # =============================================================
 #  🎛 PROFILS  -  Jeu / Travail / Silence en un clic
 # =============================================================
@@ -5482,6 +5613,9 @@ def page_entretien(self, cadre):
     Bouton(ranger_, "📂 Trier mes captures", self.trier_captures).pack(anchor="w")
     self.info_captures = libelle(ranger_, "", 10, GRIS)
     self.info_captures.pack(fill="x", pady=(6, 0))
+
+    # ----- Téléphone -----
+    self.onglet_telephone(onglets.ajouter("Téléphone"))
 
     # ----- Démarrage -----
     demarrage = onglets.ajouter("Démarrage")
@@ -6160,6 +6294,146 @@ def sauver_reglages(self):
     self.dessiner_profils()
     self.dessiner_graphique()
     self.toast("Réglages enregistrés" + (" · la nouvelle couleur sera là au prochain lancement" if changement_accent else ""))
+
+
+# =============================================================
+#  📱 ENVOYER AU TÉLÉPHONE  -  un QR code, et le fichier part sur ton Samsung par le Wi-Fi
+# =============================================================
+import secrets
+import urllib.parse
+
+ENVOI_DUREE_MAX = 10 * 60   # secondes : au-delà, le partage s'arrête tout seul
+
+
+def ip_locale():
+    """L'adresse du PC sur le Wi-Fi de la maison (aucun paquet n'est envoyé)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("192.168.1.1", 9))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def partager_fichier(fichier, quand_fini):
+    """Petit serveur qui ne donne QUE ce fichier, et seulement à qui a le lien secret. Renvoie (serveur, lien)."""
+    chemin = f"/{secrets.token_urlsafe(8)}/{urllib.parse.quote(fichier.name)}"
+
+    class Gestion(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != chemin:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(fichier.stat().st_size))
+            self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + urllib.parse.quote(fichier.name))
+            self.end_headers()
+            try:
+                with open(fichier, "rb") as f:
+                    while bloc := f.read(1024 * 256):
+                        self.wfile.write(bloc)
+            except OSError:
+                return   # téléchargement coupé : on attend le suivant
+            quand_fini()
+
+        def log_message(self, *args):
+            pass
+
+    serveur = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Gestion)
+    serveur.daemon_threads = True
+    threading.Thread(target=serveur.serve_forever, daemon=True).start()
+    return serveur, f"http://{ip_locale()}:{serveur.server_address[1]}{chemin}"
+
+
+@methode
+def onglet_telephone(self, page):
+    libelle(page, "Envoyer un fichier au téléphone", 13, TEXTE, True).pack(fill="x")
+    libelle(page, "Choisis un fichier (clip, capture, PDF...), scanne le QR code avec l'appareil photo du téléphone : il se "
+                  "télécharge. Même Wi-Fi que le PC, rien ne passe par internet.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 0))
+    libelle(page, "Le partage s'arrête dès que le fichier est envoyé, ou au bout de 10 minutes.", 9, GRIS,
+            largeur=860).pack(fill="x", pady=(0, 8))
+    Bouton(page, "📱 Choisir un fichier", lambda: self.envoyer_au_telephone()).pack(anchor="w")
+    libelle(page, "La première fois, Windows peut demander d'autoriser Python sur le réseau : réponds oui, pour le réseau privé "
+                  "seulement.", 9, ETEINT, largeur=860).pack(fill="x", pady=(10, 0))
+
+
+@methode
+def envoyer_au_telephone(self, fichier=None):
+    if fichier is None:
+        choisi = filedialog.askopenfilename(title="Fichier à envoyer au téléphone", parent=self.racine)
+        if not choisi:
+            return
+        fichier = Path(choisi)
+    fichier = Path(fichier)
+    if not fichier.is_file():
+        self.toast("Ce fichier n'existe plus", "alerte")
+        return
+
+    def travail():   # la librairie qui dessine les QR codes, installée une fois
+        try:
+            import qrcode
+        except ImportError:
+            if not installer_paquets("qrcode"):
+                raise RuntimeError("Installation ratée. Dans PowerShell : python -m pip install qrcode")
+            import qrcode
+        qr = qrcode.QRCode(border=2)
+        return qr
+
+    def ensuite(qr):
+        if isinstance(qr, Exception):
+            self.toast(str(qr), "alerte")
+            return
+        self.fenetre_qr(fichier, qr)
+    self.en_fond(travail, ensuite)
+
+
+@methode
+def fenetre_qr(self, fichier, qr):
+    envoye = threading.Event()   # le serveur tourne dans un autre fil : il lève ce drapeau, la fenêtre le surveille
+    serveur, lien = partager_fichier(fichier, envoye.set)
+    qr.add_data(lien)
+    qr.make(fit=True)
+    cases = qr.get_matrix()
+    f = tk.Toplevel(self.racine, bg=CARTE, padx=20, pady=16)
+    f.title("Envoyer au téléphone")
+    f.attributes("-topmost", True)
+    f.resizable(False, False)
+    libelle(f, "Scanne avec l'appareil photo du téléphone", 12, TEXTE, True).pack()
+    libelle(f, f"{fichier.name}  ·  {taille_lisible(fichier.stat().st_size)}", 9, GRIS).pack(pady=(2, 10))
+    taille = max(4, 280 // len(cases))
+    toile = tk.Canvas(f, width=len(cases) * taille, height=len(cases) * taille, bg="white", highlightthickness=0)
+    toile.pack()
+    for y, ligne in enumerate(cases):
+        for x, noir in enumerate(ligne):
+            if noir:
+                toile.create_rectangle(x * taille, y * taille, (x + 1) * taille, (y + 1) * taille, fill="black", outline="")
+    etat = libelle(f, "Même Wi-Fi que le PC. S'arrête tout seul dans 10 min.", 9, GRIS)
+    etat.pack(pady=(10, 0))
+    debut = time.time()
+
+    def fermer():
+        serveur.shutdown()
+        serveur.server_close()
+        if f.winfo_exists():
+            f.destroy()
+
+    def surveiller():
+        if not f.winfo_exists():
+            return
+        if envoye.is_set():
+            etat.config(text="✓ Fichier envoyé ! Cette fenêtre se ferme toute seule.", fg=VERT)
+            self.racine.after(4000, fermer)
+        elif time.time() - debut > ENVOI_DUREE_MAX:
+            fermer()
+        else:
+            self.racine.after(300, surveiller)
+    f.protocol("WM_DELETE_WINDOW", fermer)
+    f.bind("<Escape>", lambda e: fermer())
+    self.fenetre_envoi = (f, lien, envoye)
+    surveiller()
 
 
 # =============================================================
