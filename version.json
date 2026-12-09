@@ -1,6 +1,6 @@
 {
-  "version": "3.5.1",
+  "version": "3.5.2",
   "plugin": "1.4.8",
-  "notes": "Touche Ping et mini-fenêtre : plus de faux « LAG BOX » quand ta connexion va bien. Le lag ne s'affiche que si le ping Internet est mauvais au moins 2 fois en 10 secondes.",
-  "sha256": "f6c0b57791cd2487fcedd2b19a83290c632fe9951c5aeb12eb647991d1f5c348"
+  "notes": "Mini-fenêtre : l'heure en option (clic droit > Chiffres affichés), pratique en plein écran. Et elle ne dépasse plus du bord de l'écran quand la durée de partie s'affiche.",
+  "sha256": "9ecc4e3fe9ba64c43a195d7685dcc4dbca1a83e9fdc9c765dca6e592ed264eab"
 }

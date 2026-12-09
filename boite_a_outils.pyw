@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.5.1"
+VERSION = "3.5.2"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -91,6 +91,7 @@ REGLAGES_DEFAUT = {
     "mini_opacite": "Discrète",  # Opaque, Normale, Discrète, Très discrète, Fond invisible
     "mini_taille": "Petite",     # Petite ou Normale
     "mini_sens": "En ligne",     # En ligne ou En colonne
+    "heure_mini": False,         # l'heure dans la mini-fenêtre (clic droit > Chiffres affichés)
     "mini_caches": [],           # chiffres masqués : cpu, gpu, charge, vram, ram, ping, partie
 }
 REGLAGES = dict(REGLAGES_DEFAUT)
@@ -2139,6 +2140,10 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.5.2", "L'heure dans la mini-fenêtre", [
+        "Mini-fenêtre : l'heure en option (clic droit > Chiffres affichés, ou Réglages > Jeux), pratique en plein écran",
+        "Mini-fenêtre : elle ne dépasse plus du bord de l'écran quand un chiffre s'ajoute (durée de partie)",
+    ]),
     ("3.5.1", "Ping plus juste", [
         "Mini-fenêtre et touche Ping : « LAG » ne s'affiche plus pour un pic isolé ou une box lente quand Internet va bien. Il faut au moins 2 mauvais pings sur les 10 dernières secondes",
     ]),
@@ -2202,10 +2207,11 @@ ORDRE_NIVEAUX = {"alerte": 0, "attention": 1, "info": 2}
 
 
 MINI_BLOCS = (("cpu", "CPU", CYAN), ("gpu", "GPU", ROSE), ("charge", "CHARGE", ROSE), ("vram", "VRAM", ROSE),
-              ("ram", "RAM", VIOLET), ("ping", "PING", VERT), ("partie", "PARTIE", VERT))
+              ("ram", "RAM", VIOLET), ("ping", "PING", VERT), ("partie", "PARTIE", VERT), ("heure", "HEURE", TEXTE))
 MINI_NOMS_LONGS = {"cpu": "Température du processeur", "gpu": "Température de la carte graphique",
                    "charge": "Charge de la carte graphique", "vram": "Mémoire vidéo (VRAM)", "ram": "Mémoire (RAM)",
-                   "ping": "Ping et lag", "partie": "Durée de la partie (en jeu)"}
+                   "ping": "Ping et lag", "partie": "Durée de la partie (en jeu)",
+                   "heure": "Heure (l'horloge de Windows est cachée en plein écran)"}
 MINI_OPACITES = {"Opaque": 1.0, "Normale": 0.9, "Discrète": 0.7, "Très discrète": 0.45, "Fond invisible": 0.85}
 
 
@@ -2659,7 +2665,7 @@ class BoiteAOutils:
             self.mini_noms[cle] = tk.Label(bloc, text=nom, bg=fond, fg=GRIS, font=police(6 if petite else 7, True))
             self.mini_noms[cle].pack()
             self.mini_valeurs[cle] = tk.Label(bloc, text="--", bg=fond, fg=couleur, font=police(10 if petite else 14, True),
-                                              width=5 if cle in ("vram", "partie", "ping") else 4)
+                                              width=5 if cle in ("vram", "partie", "ping", "heure") else 4)
             self.mini_valeurs[cle].pack()
         self.placer_blocs_mini()
         f.update_idletasks()
@@ -2723,7 +2729,8 @@ class BoiteAOutils:
         affiches = tk.Menu(m, tearoff=0, bg=CARTE, fg=TEXTE, activebackground=ACCENT, activeforeground=FOND, selectcolor=TEXTE)
         caches = set(REGLAGES.get("mini_caches") or [])
         for cle, nom, _ in MINI_BLOCS:
-            visible = REGLAGES.get("ping_mini", True) if cle == "ping" else cle not in caches
+            visible = (REGLAGES.get("ping_mini", True) if cle == "ping" else REGLAGES.get("heure_mini", False) if cle == "heure"
+                       else cle not in caches)
             var = self.mini_choix["bloc " + cle] = tk.BooleanVar(value=visible)
             affiches.add_checkbutton(label=MINI_NOMS_LONGS.get(cle, nom), variable=var,
                                      command=lambda c=cle, v=var: self.afficher_bloc_mini(c, v.get()))
@@ -2745,6 +2752,11 @@ class BoiteAOutils:
     def afficher_bloc_mini(self, cle, oui):
         if cle == "ping":   # le ping a son propre réglage (aussi dans Réglages > Jeux)
             REGLAGES["ping_mini"] = oui
+            enregistrer_reglages()
+            self.maj_mini()
+            return
+        if cle == "heure":   # l'heure est cachée tant qu'on ne l'a pas demandée
+            REGLAGES["heure_mini"] = oui
             enregistrer_reglages()
             self.maj_mini()
             return
@@ -2770,6 +2782,8 @@ class BoiteAOutils:
             caches.add("ping")
         if not getattr(self, "partie", None):
             caches.add("partie")
+        if not REGLAGES.get("heure_mini", False):
+            caches.add("heure")
         visibles = [cle for cle, _, _ in MINI_BLOCS if cle not in caches] or ["cpu"]   # jamais une fenêtre vide
         if visibles == self.mini_ordre:
             return
@@ -2783,6 +2797,14 @@ class BoiteAOutils:
             else:
                 self.mini_blocs[cle].pack(side="left", padx=4 if petite else 7)
         self.mini_ordre = visibles
+        # Un chiffre en plus (durée de partie, heure) l'élargit : on la garde entière sur l'écran
+        self.mini.update_idletasks()
+        gauche, haut, largeur, hauteur = bornes_ecrans(self.mini)
+        x, y = self.mini.winfo_x(), self.mini.winfo_y()
+        bon_x = min(x, gauche + largeur - self.mini.winfo_reqwidth() - 4)
+        bon_y = min(y, haut + hauteur - self.mini.winfo_reqheight() - 4)
+        if (bon_x, bon_y) != (x, y):
+            self.mini.geometry(f"+{max(gauche, bon_x)}+{max(haut, bon_y)}")
 
     def fermer_mini(self, retenir=True):
         if self.mini:
@@ -2815,6 +2837,8 @@ class BoiteAOutils:
         if partie:
             minutes = int(time.time() - partie["debut"]) // 60
             self.mini_valeurs["partie"].config(text=f"{minutes // 60}h{minutes % 60:02d}")
+        if REGLAGES.get("heure_mini", False):
+            self.mini_valeurs["heure"].config(text=time.strftime("%H:%M"))
         self.placer_blocs_mini()
 
     # ---------- icône près de l'horloge ----------
@@ -6210,6 +6234,8 @@ def page_reglages(self, cadre):
     ligne(jeux, "ping_mini", "oui_non", "Afficher le ping dans la mini-fenêtre",
           "Quand ça lague, elle dit d'où ça vient : « LAG BOX » (câble, Wi-Fi ou PC) ou « LAG LIGNE » (SFR). "
           "Les pics sont notés dans lag.txt, dans le dossier des données.")
+    ligne(jeux, "heure_mini", "oui_non", "Afficher l'heure dans la mini-fenêtre",
+          "En plein écran, l'horloge de Windows est cachée : pratique pour savoir l'heure sans quitter le jeu.")
 
     micro_ = onglets.ajouter("Micro")
     barre_enregistrer(micro_)
