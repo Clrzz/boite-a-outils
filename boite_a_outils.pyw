@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.7.2"
+VERSION = "3.8.0"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -2142,6 +2142,12 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.8.0", "Les agents et leurs articles", [
+        "Habillement > Agents : une fiche par agent avec ses articles et ses tailles, et la vue « Par article » (qui a quoi, en quelle taille)",
+        "Tes 28 agents d'e-Atal sont déjà dedans, et un catalogue des articles de la dotation SPV avec leurs tailles",
+        "Ajoute ou retire des agents, des articles du catalogue et des tailles quand tu veux",
+        "Importe ta liste depuis Excel, et chaque agent retrouve ses demandes e-Atal. Tout part aussi dans l'export Excel",
+    ]),
     ("3.7.2", "Mettre à jour en un clic", [
         "Nouveau bouton « Mettre à jour » en bas du menu de gauche (Toolbox et Habillement) : un clic, et la boîte cherche et installe la dernière version",
         "Aussi dans le menu de l'icône près de l'horloge (clic droit > Mettre à jour la boîte)",
@@ -6863,7 +6869,69 @@ HAB_DEPART = {
     "commandes": [],
 }
 
+# La liste des agents du centre (menu « Agent » d'e-Atal, 09/12/2026) : mise dans habillement.json au 1er lancement de la 3.8
+HAB_AGENTS_EATAL = [
+    "BARDY Sebastien", "BOUVARD Gabrielle", "CANO Antoine", "CATENNE Christophe", "CHAPUT Thibaud", "COULLIER Stephane",
+    "CROIZIER Antoine", "DANEZ Oceane", "DIERX Gwenael", "GAGNON Alain", "GATIGNOL Frederic", "GHIGONETTO Robin",
+    "GIBOIRE Antoine", "GOUPIL Dylan", "GUILLARD Elwann", "GUYOT Aurore", "HUBERT Yvonick", "LEFEUVRE Simon",
+    "LEMARCHAND Flavien", "LESAGE Jordan", "LETOURNEUR Theo", "MARET Julie", "MERIENNE Mathieu", "ORY Nathan",
+    "PIHERY Adrien", "REDON Clement", "RUBION Emmanuel", "TANFIN Teddy",
+]
+
+# Les articles de la dotation « SPV FEMME » d'e-Atal : (code, désignation, dotation initiale, dotation max, tailles vues)
+HAB_TAILLES_VESTE = "32C 34C 34M 40L 42C 42M 46XL 48L 72M 80XL 84M 96C 96XL 104XL 108C 116M 120M 128XL".split()
+HAB_TAILLES_PANTALON = "38C 46L 54C 72L 72M 76C 76L 76XL 80L 80M 80XC 92XL 96L 100M 112XL 120L 120XL 124M".split()
+HAB_CATALOGUE = [
+    ("HAVTVE0002", "VESTE", 2, 2, HAB_TAILLES_VESTE),
+    ("HAVTPOML0006", "POLO SP MANCHES COURTES HOMME", 1, 1, []),
+    ("HAACGAVE0001", "GALON AUTO-AGRIPPANT", 4, 4, []),
+    ("HAEIPASP0002-0009", "PANTALON TEXTILE SP", 1, 2, []),
+    ("HAEIRA0002", "RANGERS", 1, 1, []),
+    ("HAVSCR0001", "RUNNINGS", 1, 1, []),
+    ("HAVTPASP0001", "PANTALON", 2, 2, HAB_TAILLES_PANTALON),
+    ("HAACPYSP0001", "POLYCOISE", 1, 1, []),
+    ("HAVTSW0001", "SWEAT SP", 1, 1, []),
+    ("HAEIVESP0002", "VESTE TEXTILE SP", 1, 1, []),
+    ("HAVTPOCF0001", "POLO SP MANCHES COURTES FEMME", 2, 2, []),
+    ("HAVSVS0001", "VESTE SURVETEMENT", 1, 1, []),
+    ("HAVSMS0001", "MAILLOT DE SPORT", 1, 1, []),
+    ("HAVTPOLF0001", "POLO SP MANCHES LONGUES FEMME", 2, 2, []),
+    ("HAVSPASU0001", "PANTALON SURVETEMENT", 1, 1, []),
+    ("HAVTCP0001", "COQUE DE PLUIE AVEC MARQUAGE DOS", 1, 1, []),
+    ("HAVSSU0001", "SHORT MULTI SPORTS", 1, 1, []),
+    ("HAVTPOML0010", "POLO SP MANCHES LONGUES HOMME", 1, 1, ["XS", "S", "M", "L", "XL", "XXL", "XXXL"]),
+    ("HAEIGAAT0002", "GANTS DE PROTECTION PHASE ATTAQUE", 1, 1, [str(n) for n in range(6, 13)]),
+    ("HAPDHC0001", "HOUSSE DE PROTECTION CASQUE", 1, 1, []),
+    ("HAACEC0001", "ECUSSON SDIS", 4, 4, []),
+    ("HAVTCW0001-150 CM", "CEINTURE VILLE 150 CM", 1, 1, []),
+    ("HAEIGADE0002", "GANTS DE DEBLAI ET DE TRAVAIL", 1, 1, []),
+    ("HAVTBLCV0002", "INSERT BLOUSON COUPE VENT", 1, 1, []),
+    ("HAVTBLCV0003", "BLOUSON COUPE VENT (SOFTSHELL) AVEC MARQUAGE DOS", 1, 1, []),
+    ("HAEI0019", "BOUCHONS D'OREILLES A CORDON SDIS 35", 1, 1, []),
+]
+
+
+def hab_catalogue_depart():
+    return [{"id": hab_id("c"), "code": code, "nom": nom, "init": init, "max": maxi, "tailles": list(tailles)}
+            for code, nom, init, maxi, tailles in HAB_CATALOGUE]
+
+
+def hab_agents_depart():
+    return [{"id": hab_id("g"), "nom": n, "grade": "", "notes": "", "articles": []} for n in HAB_AGENTS_EATAL]
+
+
+def hab_tailles_connues(nom_article, articles=(), catalogue=()):
+    """Les tailles proposées pour un article : celles du catalogue + celles de tes Articles."""
+    cle = hab_sans_accents(nom_article)
+    tailles = [t for c in catalogue if hab_sans_accents(c.get("nom", "")) == cle for t in c.get("tailles", [])]
+    for a in articles:
+        if hab_sans_accents(a.get("nom", "")) == cle:
+            tailles += [t["taille"] for t in a.get("tailles", []) if t["taille"] not in tailles]
+    return tailles
+
 MASQUES_ICONES.update({
+    ("users", 14): "eNpjYGBgYmBgYGSAAkYGXU92Bpkt5UyMjECZyrsHL0lxBRxYwMDMxKDwQIphyiyghptKQCnN2wwM5auAWq5qgcyYd27+MwNmlfk7gGxGFgavLEkGxTNzBcCm8JrbaoDtYQbCpGt7N57fLMhhzgIUSXhhDJSYcNrw1AUPBqE7OgysLEwMm2sZPJ9qR55hYGFgYGH2vsrA0L/OoYSJGWSEagsDk1MFAwoAABj5J4Q=",
+    ("users", 16): "eNpjYGBgYAYjIGBkgAAuLiCzvIgXLMDE0Pb0aTsDY+WJh7KMTECVmW/MzN5kAmU2rGdgAfKPZDEwZB1h4GG1uQcUZGGYtZOBYecsILPiHFAzI6PEjcuXb0gwmpX89ADZw8TAGhjIysi4+oQ7yHwg4lJX5wLbywrisnffe/DgXhc7xEFMnOdPGLKwGJ44z7HyQg5Qc/dFiBsvdOtmPJvFIPhYD6SNlUH3ORuD6Fsnj/eMjCBTGRk/ubIwrFuulArxFSNDmgIDo5s/AxoAAFWjMm0=",
     ("shirt", 14): "eNotjjEOglAQRGc/5KOJGEOjRioKsILCE3AUY6IhXgapuQB8TkFBBwXUFFoZtaZ2QafYtzPZ7C4A8iSR9AgsK64GH/CHKragqyJIStMsk6BQutMLGFnfZwZE78jO5nHX5WJ3EmmTzAUgZrcmBcnTew1Ng/m88mqg3oBh1gaDVu3PtTuasB3d8h82ls4ymilcfA7jT/uXBYKg4yNXKr+fwYc4CKPLJQq5wReHJirX",
     ("shirt", 16): "eNo1j7sOglAMhv/DIcQ3YDO+ALMjysTEzspkHBgdHJycJCTeFhIcvAyG0YlNnsAVOS/gJmFigcTqwbZp+zVt04IB0MkxnRJGOgyKB1QVjyIYEtpt4jUmYDZe0trguQ/M6zCs54Cfc/a0eA9OmjrocevJkC0BhVZ93TID3FJMoXGuYSJKl+rG7QIVZPu7QaghOErexARQld1J8vasyPjnLq6pzhj1dXNRDA6y1VXy7D1gJP3X4st0R1TlQuTVgf/uol9HY5LRL/0AqKM5OQ==",
     ("truck", 14): "eNpjYGQAAyjFoG9kZGjCAeU2Pz155uTFk0JMzEBO4H1hkNjyZWCpvCUMrAwsDF4fTy1iYGbMWMPIwsDMkLjf6MhcBpbM1QwgXvJqBrZbJQyZaxjZWVgYk9azskg9tc2EaE9YBSQW52UfFKibJMWbvb2hSXB/lszBa7+/P7hw6/3vf9cOyzCwSFZPlpMUF++tkWSFuw/qWEZGFhYmRhDJyMgAAP0SLjY=",
@@ -7002,7 +7070,7 @@ def hab_csv(articles, commandes, aujourdhui=None):
     return "﻿" + sortie.getvalue()
 
 
-def hab_feuilles(articles, commandes, aujourdhui=None, demandes=()):
+def hab_feuilles(articles, commandes, aujourdhui=None, demandes=(), agents=(), catalogue=()):
     """Tout l'habillement en 4 feuilles : [(nom, lignes)], la 1re ligne de chaque feuille = les titres."""
     noms = {a["id"]: a["nom"] for a in articles}
     articles_l = [["Article", "Renouvellement (mois)", "Début du cycle", "Échéance", "État", "Taille", "Dotation"]]
@@ -7025,7 +7093,19 @@ def hab_feuilles(articles, commandes, aujourdhui=None, demandes=()):
     for d in sorted(demandes, key=lambda d: (d.get("saisie", ""), d.get("num", "")), reverse=True):
         hist.append([d.get("num", ""), d.get("atal", ""), hab_fr(d.get("saisie")), d.get("nature", ""), d.get("objet", ""),
                      d.get("agent", ""), d.get("description", ""), d.get("etat", ""), d.get("livraison", ""), hab_fr(d.get("modif"))])
-    return [("Récap", recap), ("Articles", articles_l), ("Commandes", cmd_l), ("Réceptions", rec_l), ("Historique e-Atal", hist)]
+    ag = [["Agent", "Grade", "Article", "Taille", "Quantité", "Remis le", "Notes"]]
+    for a in sorted(agents, key=lambda a: hab_sans_accents(a.get("nom", ""))):
+        for x in a.get("articles", []) or [{}]:
+            ag.append([a.get("nom", ""), a.get("grade", ""), x.get("article", ""), x.get("taille", ""), x.get("qte", ""),
+                       hab_fr(x.get("date")), a.get("notes", "")])
+    par_article = [["Article", "Taille", "Pièces", "Agents"]]
+    for (article, taille), c in sorted(hab_par_article(agents).items(), key=lambda k: (hab_sans_accents(k[0][0]), k[0][1])):
+        par_article.append([article, taille, c["nb"], ", ".join(c["noms"])])
+    cat = [["Code", "Article", "Dotation initiale", "Dotation max", "Tailles"]]
+    for c in catalogue:
+        cat.append([c.get("code", ""), c.get("nom", ""), c.get("init", ""), c.get("max", ""), " ".join(c.get("tailles", []))])
+    return [("Récap", recap), ("Articles", articles_l), ("Commandes", cmd_l), ("Réceptions", rec_l), ("Historique e-Atal", hist),
+            ("Agents", ag), ("Tailles par article", par_article), ("Catalogue", cat)]
 
 
 def hab_xlsx(feuilles):
@@ -7352,6 +7432,84 @@ def hab_lire_tableau(lignes):
     return demandes
 
 
+# ---------- les agents : qui a quoi, en quelle taille ----------
+
+def hab_par_article(agents):
+    """{(article, taille): {"noms": [agents], "nb": nombre de pièces}}"""
+    res = {}
+    for a in agents:
+        for x in a.get("articles", []):
+            if x.get("article"):
+                q = int(x.get("qte") or 1)
+                case = res.setdefault((x["article"], x.get("taille", "")), {"noms": [], "nb": 0})
+                case["noms"].append(a.get("nom", "") + (f" ×{q}" if q > 1 else ""))
+                case["nb"] += q
+    return res
+
+
+def hab_demandes_agent(agent, demandes):
+    nom = hab_sans_accents(" ".join(agent.get("nom", "").split()))
+    return [d for d in demandes if nom and hab_sans_accents(" ".join(d.get("agent", "").split())) == nom]
+
+
+def hab_lire_agents(lignes):
+    """Une liste d'agents dans un tableau Excel. Deux formes acceptées :
+    - une ligne par agent et par article (colonnes Agent / Article / Taille / Quantité / Date) ;
+    - une ligne par agent, une colonne par article (la case = la taille).
+    Renvoie [{nom, grade, articles: [{article, taille, qte, date}]}]."""
+    titres, debut = None, 0
+    for y, l in enumerate(lignes[:30]):
+        bas = [hab_sans_accents(c).strip() for c in l]
+        if any(c in ("agent", "nom", "nom prenom", "nom et prenom", "agents", "nom - prenom") or c.startswith("nom") or c.startswith("agent") for c in bas):
+            titres, debut = bas, y + 1
+            break
+    if titres is None:
+        return []
+    trouve = lambda *mots: next((x for x, c in enumerate(titres) if any(c == m or c.startswith(m) for m in mots)), None)
+    c_nom, c_prenom = trouve("agent", "nom"), trouve("prenom")
+    if c_prenom == c_nom:
+        c_prenom = None
+    c_grade, c_article, c_taille = trouve("grade"), trouve("article", "designation", "effet", "equipement"), trouve("taille", "pointure")
+    c_qte, c_date, c_notes = trouve("quantite", "qte", "nombre", "nb"), trouve("date", "remis"), trouve("notes", "remarque", "commentaire")
+    speciales = {c for c in (c_nom, c_prenom, c_grade, c_article, c_taille, c_qte, c_date, c_notes) if c is not None}
+    par_nom = {}
+    for l in lignes[debut:]:
+        case = lambda c: " ".join(str(l[c]).split()) if c is not None and c < len(l) else ""
+        nom = " ".join(x for x in (case(c_nom), case(c_prenom)) if x)
+        if not nom or hab_sans_accents(nom) in ("agent", "nom", "total"):
+            continue
+        a = par_nom.setdefault(hab_sans_accents(nom), {"id": hab_id("g"), "nom": nom, "grade": case(c_grade), "notes": case(c_notes), "articles": []})
+        if case(c_grade) and not a["grade"]:
+            a["grade"] = case(c_grade)
+        if c_article is not None:
+            if case(c_article):
+                date = hab_lire_date(case(c_date)[:10]) if case(c_date) else None
+                a["articles"].append({"article": case(c_article), "taille": case(c_taille), "qte": hab_nombre(case(c_qte) or 1) or 1,
+                                      "date": date or ""})
+        else:   # une colonne par article
+            for x, titre in enumerate(titres):
+                if x not in speciales and titre and case(x):
+                    a["articles"].append({"article": " ".join(str(lignes[debut - 1][x]).split()), "taille": case(x), "qte": 1, "date": ""})
+    return list(par_nom.values())
+
+
+def hab_fusionner_agents(anciens, nouveaux):
+    """Même nom = même agent : ses articles sont remplacés par ceux du fichier (le reste est gardé). Renvoie (liste, ajoutés, mis à jour)."""
+    par_nom = {hab_sans_accents(a["nom"]): dict(a) for a in anciens}
+    ajout = maj = 0
+    for a in nouveaux:
+        cle = hab_sans_accents(a["nom"])
+        if cle in par_nom:
+            ancien = par_nom[cle]
+            par_nom[cle] = {**ancien, "grade": a["grade"] or ancien.get("grade", ""), "notes": a["notes"] or ancien.get("notes", ""),
+                            "articles": a["articles"] or ancien.get("articles", [])}
+            maj += 1
+        else:
+            par_nom[cle] = a
+            ajout += 1
+    return sorted(par_nom.values(), key=lambda a: hab_sans_accents(a["nom"])), ajout, maj
+
+
 def hab_lire_fichier(chemin):
     lignes = hab_lignes_fichier(chemin)
     tableau = hab_lire_tableau(lignes)
@@ -7410,8 +7568,15 @@ def preparer_habillement(self, menu, zone, titre, sous_titre):
     if not isinstance(donnees, dict) or "articles" not in donnees:
         donnees = json.loads(json.dumps(HAB_DEPART))   # 1er lancement : ta dotation de départ
         ecrire_json(FICHIER_HABILLEMENT, donnees)
+    if "agents" not in donnees or "catalogue" not in donnees:   # 3.8 : agents et catalogue d'e-Atal, une seule fois (modifiables ensuite)
+        donnees.setdefault("agents", hab_agents_depart())
+        donnees.setdefault("catalogue", hab_catalogue_depart())
+        ecrire_json(FICHIER_HABILLEMENT, donnees)
     self.hab = {"articles": list(donnees.get("articles", [])), "commandes": list(donnees.get("commandes", [])),
-                "demandes": list(donnees.get("demandes", []))}
+                "demandes": list(donnees.get("demandes", [])), "agents": list(donnees.get("agents", [])),
+                "catalogue": list(donnees.get("catalogue", []))}
+    self.hab_cat_choisi = None
+    self.hab_vue_agents, self.hab_cherche_agent, self.hab_agent_choisi = "agents", "", None
     self.hab_vue_hist, self.hab_cherche = "cours", ""
     self.hab_vue_cmd, self.hab_filtre = "attente", ""
     self.menu_hab = tk.Frame(menu, bg=MENU)   # caché tant qu'on reste dans la Toolbox
@@ -7426,6 +7591,7 @@ def preparer_habillement(self, menu, zone, titre, sous_titre):
     page("layout-dashboard", "Accueil", "L'habillement de la caserne en un coup d'œil, et ce qu'il y a à faire", self.hab_page_accueil, carte=False)
     page("shirt", "Articles", "Ta dotation par article et par taille, cycle par cycle", self.hab_page_articles, carte=False)
     page("truck", "Commandes", "Ce que tu as commandé, et ce qui est arrivé", self.hab_page_commandes)
+    page("users", "Agents", "Chaque agent, ses articles et ses tailles", self.hab_page_agents)
     page("clock", "Historique", "Tes demandes e-Atal passées et en cours, avec leur livraison", self.hab_page_historique)
     nav.groupe("Bilan")
     page("chart-column", "Récap", "Le bilan du cycle en cours, à exporter pour Excel ou copier", self.hab_page_recap)
@@ -7487,7 +7653,7 @@ def hab_rafraichir(self):
     if self.mode != "habillement":
         return
     {"Accueil": self.hab_maj_accueil, "Articles": self.hab_maj_articles,
-     "Commandes": self.hab_maj_commandes, "Historique": self.hab_maj_historique, "Récap": self.hab_maj_recap}.get(self.nav_hab.actuelle, lambda: None)()
+     "Commandes": self.hab_maj_commandes, "Historique": self.hab_maj_historique, "Agents": self.hab_maj_agents, "Récap": self.hab_maj_recap}.get(self.nav_hab.actuelle, lambda: None)()
 
 
 @methode
@@ -7837,6 +8003,355 @@ def hab_supprimer_commande(self):
 
 # ---------- Récap ----------
 
+# ---------- Agents ----------
+
+@methode
+def hab_page_agents(self, cadre):
+    haut = tk.Frame(cadre, bg=CARTE)
+    haut.pack(fill="x")
+    self.hab_btn_agents = {}
+    for cle in ("agents", "articles", "catalogue"):
+        b = tk.Label(haut, text="", bg=CARTE, fg=GRIS, font=police(10), padx=12, pady=6, cursor="hand2")
+        b.pack(side="left", padx=(0, 4))
+        b.bind("<Button-1>", lambda e, k=cle: (setattr(self, "hab_vue_agents", k), self.hab_maj_agents()))
+        self.hab_btn_agents[cle] = b
+    self.hab_btn_ajouter = Bouton(haut, "Ajouter un agent", lambda: self.hab_form_catalogue() if self.hab_vue_agents == "catalogue" else self.hab_form_agent(),
+                                  "principal", petit=True)
+    self.hab_btn_ajouter.pack(side="right")
+    Bouton(haut, "Importer une liste", self.hab_importer_agents, petit=True).pack(side="right", padx=8)
+    self.hab_champ_agent = champ(haut, 18)
+    self.hab_champ_agent.pack(side="right", padx=(0, 4), ipady=3)
+    self.hab_champ_agent.bind("<KeyRelease>", lambda e: (setattr(self, "hab_cherche_agent", self.hab_champ_agent.get().strip()), self.hab_maj_agents()))
+    libelle(haut, "Chercher", 9, GRIS).pack(side="right", padx=(0, 6))
+    corps = tk.Frame(cadre, bg=CARTE)
+    corps.pack(fill="both", expand=True, pady=(10, 0))
+    # à gauche : la liste ; à droite : la fiche de l'agent choisi
+    self.hab_fiche = tk.Frame(corps, bg=SURFACE, width=340, padx=14, pady=12)   # placée d'abord : la liste ne l'écrase jamais
+    self.hab_fiche.pack(side="right", fill="y", padx=(12, 0))
+    self.hab_fiche.pack_propagate(False)
+    gauche = tk.Frame(corps, bg=CARTE)
+    gauche.pack(side="left", fill="both", expand=True)
+    self.hab_table_agents = ttk.Treeview(gauche, show="headings", height=16, selectmode="browse")
+    defile = ttk.Scrollbar(gauche, orient="vertical", command=self.hab_table_agents.yview)
+    self.hab_table_agents.configure(yscrollcommand=defile.set)
+    defile.pack(side="right", fill="y")
+    self.hab_table_agents.pack(side="left", fill="both", expand=True)
+    self.hab_table_agents.bind("<<TreeviewSelect>>", lambda e: self.hab_agent_selectionne())
+    self.hab_table_agents.bind("<Double-1>", lambda e: self.hab_form_catalogue(self.hab_cat_choisi) if self.hab_vue_agents == "catalogue" and self.hab_cat_choisi
+                               else self.hab_agent_choisi and self.hab_form_agent(self.hab_agent_choisi))
+    bas = tk.Frame(cadre, bg=CARTE)
+    bas.pack(fill="x", pady=(10, 0))
+    Bouton(bas, "Exporter pour Excel", self.hab_exporter, petit=True).pack(side="left")
+    self.hab_pied_agents = libelle(bas, "", 9, ETEINT)
+    self.hab_pied_agents.pack(side="right")
+    self.hab_maj_agents()
+
+
+@methode
+def hab_maj_agents(self):
+    agents = self.hab.get("agents", [])
+    par_article = hab_par_article(agents)
+    for cle, nom, n in (("agents", "Par agent", len(agents)), ("articles", "Par article", len({k[0] for k in par_article})),
+                        ("catalogue", "Catalogue", len(self.hab.get("catalogue", [])))):
+        actif = cle == self.hab_vue_agents
+        self.hab_btn_agents[cle].config(text=f"{nom} · {n}", bg=SURFACE if actif else CARTE, fg=ACCENT if actif else GRIS)
+    self.hab_btn_ajouter.config(text="Ajouter un article" if self.hab_vue_agents == "catalogue" else "Ajouter un agent")
+    t = self.hab_table_agents
+    t.delete(*t.get_children())
+    cherche = hab_sans_accents(self.hab_cherche_agent)
+    if self.hab_vue_agents == "agents":
+        colonnes = (("nom", "Agent", 170, "w"), ("grade", "Grade", 70, "w"), ("nb", "Articles", 70, "e"), ("dem", "Demandes", 80, "e"))
+        self.hab_colonnes(t, colonnes)
+        for a in agents:
+            texte = hab_sans_accents(" ".join([a.get("nom", ""), a.get("grade", "")] + [f"{x.get('article', '')} {x.get('taille', '')}" for x in a.get("articles", [])]))
+            if cherche and cherche not in texte:
+                continue
+            dem = hab_demandes_agent(a, self.hab.get("demandes", []))
+            t.insert("", "end", iid=a["id"], values=(a["nom"], a.get("grade", ""), sum(int(x.get("qte") or 1) for x in a.get("articles", [])),
+                                                    f"{sum(1 for d in dem if hab_demande_en_cours(d))} en cours" if dem else ""))
+        if self.hab_agent_choisi and t.exists(self.hab_agent_choisi["id"]):
+            t.selection_set(self.hab_agent_choisi["id"])
+    elif self.hab_vue_agents == "catalogue":
+        colonnes = (("code", "Code", 110, "w"), ("article", "Article", 200, "w"), ("dot", "Dotation", 64, "e"), ("tailles", "Tailles", 160, "w"))
+        self.hab_colonnes(t, colonnes)
+        for c in self.hab.get("catalogue", []):
+            if cherche and cherche not in hab_sans_accents(f"{c.get('code', '')} {c['nom']} {' '.join(c.get('tailles', []))}"):
+                continue
+            init, maxi = c.get("init", ""), c.get("max", "")
+            t.insert("", "end", iid=c["id"], values=(c.get("code", ""), c["nom"], f"{init}" if init == maxi else f"{init} à {maxi}", " ".join(c.get("tailles", []))))
+        if self.hab_cat_choisi and t.exists(self.hab_cat_choisi["id"]):
+            t.selection_set(self.hab_cat_choisi["id"])
+    else:
+        colonnes = (("article", "Article", 170, "w"), ("taille", "Taille", 70, "w"), ("nb", "Pièces", 70, "e"), ("qui", "Agents", 260, "w"))
+        self.hab_colonnes(t, colonnes)
+        for (article, taille), c in sorted(par_article.items(), key=lambda k: (hab_sans_accents(k[0][0]), k[0][1])):
+            if cherche and cherche not in hab_sans_accents(f"{article} {taille} {' '.join(c['noms'])}"):
+                continue
+            t.insert("", "end", values=(article, taille, c["nb"], ", ".join(c["noms"])))
+    self.hab_dessiner_fiche()
+    n_art = sum(len(a.get("articles", [])) for a in agents)
+    self.hab_pied_agents.config(text=f"{hab_pluriel(len(agents), 'agent')} · {hab_pluriel(n_art, 'article')} attribué{'s' if n_art > 1 else ''}")
+
+
+@methode
+def hab_colonnes(self, t, colonnes):
+    t.configure(columns=[c[0] for c in colonnes])
+    for cle, titre, larg, ancre in colonnes:
+        t.heading(cle, text=titre, anchor=ancre)
+        t.column(cle, width=larg, anchor=ancre, stretch=cle in ("nom", "qui", "article"))
+
+
+@methode
+def hab_agent_selectionne(self):
+    choix = self.hab_table_agents.selection()
+    if self.hab_vue_agents == "catalogue":
+        self.hab_cat_choisi = next((c for c in self.hab.get("catalogue", []) if choix and c["id"] == choix[0]), None)
+        return self.hab_dessiner_fiche()
+    if self.hab_vue_agents != "agents":
+        return
+    self.hab_agent_choisi = next((a for a in self.hab.get("agents", []) if choix and a["id"] == choix[0]), None)
+    self.hab_dessiner_fiche()
+
+
+@methode
+def hab_dessiner_fiche(self):
+    f = self.hab_fiche
+    vider(f)
+    if self.hab_vue_agents == "catalogue" and self.hab_cat_choisi in self.hab.get("catalogue", []):
+        return self.hab_fiche_catalogue(f, self.hab_cat_choisi)
+    a = self.hab_agent_choisi if self.hab_vue_agents == "agents" else None
+    if a is None or a not in self.hab.get("agents", []):
+        self.hab_agent_choisi = None
+        texte = ("Choisis un agent dans la liste pour voir ses articles." if self.hab.get("agents")
+                 else "Aucun agent pour l'instant. Importe ta liste (Excel) ou ajoute-les un par un.")
+        if self.hab_vue_agents == "articles":
+            texte = "Chaque ligne : un article dans une taille, et les agents qui l'ont."
+        elif self.hab_vue_agents == "catalogue":
+            texte = ("Les articles de la dotation et leurs tailles, proposés quand tu notes les articles d'un agent. "
+                     "Choisis-en un pour le modifier ou le retirer, ou ajoute-en un.")
+        libelle(f, texte, 10, GRIS, fond=SURFACE, largeur=300).pack(fill="x")
+        return
+    libelle(f, a["nom"], 13, TEXTE, True, fond=SURFACE).pack(fill="x")
+    if a.get("grade"):
+        libelle(f, a["grade"], 9, GRIS, fond=SURFACE).pack(fill="x")
+    libelle(f, "Articles", 9, ETEINT, fond=SURFACE).pack(fill="x", pady=(10, 2))
+    for x in a.get("articles", []) or []:
+        l = tk.Frame(f, bg=SURFACE)
+        l.pack(fill="x", pady=1)
+        libelle(l, x.get("article", ""), 10, TEXTE, fond=SURFACE).pack(side="left")
+        details = " · ".join(v for v in (x.get("taille", ""), f"x{x['qte']}" if int(x.get("qte") or 1) > 1 else "", hab_fr(x.get("date"))) if v)
+        libelle(l, details, 10, CYAN, fond=SURFACE).pack(side="right")
+    if not a.get("articles"):
+        libelle(f, "Aucun article noté.", 10, GRIS, fond=SURFACE).pack(fill="x")
+    dem = hab_demandes_agent(a, self.hab.get("demandes", []))
+    if dem:
+        libelle(f, "Demandes e-Atal", 9, ETEINT, fond=SURFACE).pack(fill="x", pady=(12, 2))
+        for d in dem[:6]:
+            couleur = ROSE if hab_demande_en_cours(d) else GRIS
+            libelle(f, f"{hab_fr(d.get('saisie'))} · {d.get('objet', '')} · {d.get('livraison') or d.get('etat', '')}", 9, couleur,
+                    fond=SURFACE, largeur=300).pack(fill="x")
+    if a.get("notes"):
+        libelle(f, a["notes"], 9, GRIS, fond=SURFACE, largeur=300).pack(fill="x", pady=(10, 0))
+    b = tk.Frame(f, bg=SURFACE)
+    b.pack(fill="x", side="bottom")
+    Bouton(b, "Modifier", lambda: self.hab_form_agent(a), "principal", petit=True).pack(side="left")
+    Bouton(b, "Supprimer", lambda: self.hab_supprimer_agent(a), petit=True).pack(side="left", padx=8)
+
+
+@methode
+def hab_form_agent(self, a=None):
+    f, corps, boutons = self.hab_fenetre("Modifier l'agent" if a else "Nouvel agent")
+    nom = hab_champ(corps, "Nom et prénom", (a or {}).get("nom", ""), 30)
+    grade = hab_champ(corps, "Grade", (a or {}).get("grade", ""), 14, colonne=1)
+    libelle(corps, "Articles (article, taille, quantité, remis le JJ/MM/AAAA)", 9, GRIS).grid(row=2, column=0, columnspan=2, sticky="w", pady=(12, 2))
+    zone = tk.Frame(corps, bg=CARTE)
+    zone.grid(row=3, column=0, columnspan=2, sticky="ew")
+    lignes = []
+    noms_articles = [x["nom"] for x in self.hab["articles"]]
+    noms_articles += [c["nom"] for c in self.hab.get("catalogue", []) if hab_sans_accents(c["nom"]) not in {hab_sans_accents(x) for x in noms_articles}]
+
+    def ajouter(article="", taille="", qte=1, date=""):
+        l = tk.Frame(zone, bg=CARTE)
+        l.pack(fill="x", pady=2)
+        ca = ttk.Combobox(l, values=noms_articles, width=22, font=police(10))
+        ca.set(article)
+        ct = ttk.Combobox(l, values=hab_tailles_connues(article, self.hab["articles"], self.hab.get("catalogue", [])), width=7, font=police(10))
+        ct.set(taille)
+        cq, cd = champ(l, 4, valeur=qte), champ(l, 11, valeur=date)
+        ca.bind("<<ComboboxSelected>>", lambda e: ct.configure(values=hab_tailles_connues(ca.get(), self.hab["articles"], self.hab.get("catalogue", []))))
+        ca.pack(side="left")
+        ct.pack(side="left", padx=(6, 0))
+        for c in (cq, cd):
+            c.pack(side="left", padx=(6, 0), ipady=3)
+        ligne = (l, ca, ct, cq, cd)
+        lignes.append(ligne)
+
+        def retirer():
+            lignes.remove(ligne)
+            l.destroy()
+        Bouton(l, "×", retirer, petit=True).pack(side="left", padx=(6, 0))
+    for x in (a or {}).get("articles", []):
+        ajouter(x.get("article", ""), x.get("taille", ""), x.get("qte", 1), hab_fr(x.get("date")))
+    if not lignes:
+        ajouter()
+    Bouton(corps, "Ajouter un article", lambda: ajouter(), petit=True).grid(row=4, column=0, sticky="w", pady=(6, 0))
+    notes = hab_champ(corps, "Notes", (a or {}).get("notes", ""), 46, ligne=3)
+    notes.grid(columnspan=2)
+
+    def valider():
+        n = " ".join(nom.get().split())
+        if not n:
+            return messagebox.showwarning("Agent", "Donne le nom de l'agent.", parent=f)
+        if any(hab_sans_accents(x["nom"]) == hab_sans_accents(n) and x is not a for x in self.hab["agents"]):
+            return messagebox.showwarning("Agent", f"{n} existe déjà.", parent=f)
+        articles = []
+        for _, ca, ct, cq, cd in lignes:
+            if not ca.get().strip():
+                continue
+            q, d = hab_nombre(cq.get() or 1, 1), hab_lire_date(cd.get()) if cd.get().strip() else ""
+            if q is None or d is None:
+                return messagebox.showwarning("Agent", f"Ligne « {ca.get().strip()} » : quantité (1 ou plus) ou date (JJ/MM/AAAA) à corriger.", parent=f)
+            articles.append({"article": ca.get().strip(), "taille": ct.get().strip(), "qte": q, "date": d})
+        nouveau = {"id": (a or {}).get("id") or hab_id("g"), "nom": n, "grade": grade.get().strip(), "notes": notes.get().strip(), "articles": articles}
+        if a:
+            self.hab["agents"] = [nouveau if x is a else x for x in self.hab["agents"]]
+        else:
+            self.hab["agents"].append(nouveau)
+        self.hab["agents"].sort(key=lambda x: hab_sans_accents(x["nom"]))
+        self.hab_agent_choisi = nouveau
+        f.destroy()
+        self.hab_sauver()
+        self.toast("Agent enregistré")
+    Bouton(boutons, "Enregistrer", valider, "principal").pack(side="right")
+    Bouton(boutons, "Annuler", f.destroy).pack(side="right", padx=8)
+    self.hab_valider = valider
+    return f, nom, grade, lignes, notes, ajouter
+
+
+@methode
+def hab_supprimer_agent(self, a):
+    if messagebox.askyesno("Supprimer", f"Retirer {a['nom']} de la liste des agents ?", parent=self.racine):
+        self.hab["agents"] = [x for x in self.hab["agents"] if x is not a]
+        self.hab_agent_choisi = None
+        self.hab_sauver()
+
+
+@methode
+def hab_fiche_catalogue(self, f, c):
+    libelle(f, c["nom"], 13, TEXTE, True, fond=SURFACE, largeur=300).pack(fill="x")
+    if c.get("code"):
+        libelle(f, c["code"], 9, GRIS, fond=SURFACE).pack(fill="x")
+    init, maxi = c.get("init", ""), c.get("max", "")
+    libelle(f, f"Dotation : {init}" + ("" if init == maxi else f" (jusqu'à {maxi})"), 10, TEXTE, fond=SURFACE).pack(fill="x", pady=(10, 0))
+    libelle(f, "Tailles", 9, ETEINT, fond=SURFACE).pack(fill="x", pady=(10, 2))
+    libelle(f, " · ".join(c.get("tailles", [])) or "Aucune taille notée.", 10, CYAN if c.get("tailles") else GRIS,
+            fond=SURFACE, largeur=300).pack(fill="x")
+    qui = [a["nom"] for a in self.hab.get("agents", []) if any(hab_sans_accents(x.get("article", "")) == hab_sans_accents(c["nom"]) for x in a.get("articles", []))]
+    if qui:
+        libelle(f, f"Noté chez {hab_pluriel(len(qui), 'agent')}", 9, ETEINT, fond=SURFACE).pack(fill="x", pady=(10, 2))
+        libelle(f, ", ".join(qui), 9, GRIS, fond=SURFACE, largeur=300).pack(fill="x")
+    b = tk.Frame(f, bg=SURFACE)
+    b.pack(fill="x", side="bottom")
+    Bouton(b, "Modifier", lambda: self.hab_form_catalogue(c), "principal", petit=True).pack(side="left")
+    Bouton(b, "Retirer", lambda: self.hab_supprimer_catalogue(c), petit=True).pack(side="left", padx=8)
+
+
+@methode
+def hab_form_catalogue(self, c=None):
+    f, corps, boutons = self.hab_fenetre("Modifier l'article" if c else "Nouvel article du catalogue")
+    nom = hab_champ(corps, "Article", (c or {}).get("nom", ""), 34)
+    code = hab_champ(corps, "Code (facultatif)", (c or {}).get("code", ""), 18, colonne=1)
+    init = hab_champ(corps, "Dotation initiale", (c or {}).get("init", 1), 8, ligne=1)
+    maxi = hab_champ(corps, "Dotation max", (c or {}).get("max", 1), 8, ligne=1, colonne=1)
+    libelle(corps, "Tailles", 9, GRIS).grid(row=4, column=0, columnspan=2, sticky="w", pady=(12, 2))
+    zone = tk.Frame(corps, bg=CARTE)
+    zone.grid(row=5, column=0, columnspan=2, sticky="ew")
+    lignes = []
+
+    def ajouter(taille=""):
+        if len(lignes) % 6 == 0:
+            rangee = tk.Frame(zone, bg=CARTE)
+            rangee.pack(fill="x", pady=2)
+        else:
+            rangee = zone.winfo_children()[-1]
+        l = tk.Frame(rangee, bg=CARTE)
+        l.pack(side="left", padx=(0, 6))
+        ct = champ(l, 6, valeur=taille)
+        ct.pack(side="left", ipady=3)
+        paire = (l, ct)
+        lignes.append(paire)
+
+        def retirer():
+            lignes.remove(paire)
+            l.destroy()
+        Bouton(l, "×", retirer, petit=True).pack(side="left")
+        return ct
+    for t in (c or {}).get("tailles", []):
+        ajouter(t)
+    Bouton(corps, "Ajouter une taille", lambda: ajouter().focus_set(), petit=True).grid(row=6, column=0, sticky="w", pady=(6, 0))
+
+    def valider():
+        n = " ".join(nom.get().split())
+        if not n:
+            return messagebox.showwarning("Catalogue", "Donne le nom de l'article.", parent=f)
+        if any(hab_sans_accents(x["nom"]) == hab_sans_accents(n) and x is not c for x in self.hab["catalogue"]):
+            return messagebox.showwarning("Catalogue", f"{n} est déjà dans le catalogue.", parent=f)
+        i, m = hab_nombre(init.get() or 0), hab_nombre(maxi.get() or 0)
+        if i is None or m is None:
+            return messagebox.showwarning("Catalogue", "Les dotations sont des nombres (0 ou plus).", parent=f)
+        tailles = []
+        for _, ct in lignes:
+            t = ct.get().strip()
+            if t and t not in tailles:
+                tailles.append(t)
+        nouveau = {"id": (c or {}).get("id") or hab_id("c"), "code": code.get().strip(), "nom": n, "init": i, "max": max(i, m), "tailles": tailles}
+        if c:
+            self.hab["catalogue"] = [nouveau if x is c else x for x in self.hab["catalogue"]]
+            if hab_sans_accents(c["nom"]) != hab_sans_accents(n):   # renommé : les agents suivent
+                for a in self.hab.get("agents", []):
+                    for x in a.get("articles", []):
+                        if hab_sans_accents(x.get("article", "")) == hab_sans_accents(c["nom"]):
+                            x["article"] = n
+        else:
+            self.hab["catalogue"].append(nouveau)
+        self.hab_cat_choisi = nouveau
+        f.destroy()
+        self.hab_sauver()
+        self.toast("Catalogue enregistré")
+    Bouton(boutons, "Enregistrer", valider, "principal").pack(side="right")
+    Bouton(boutons, "Annuler", f.destroy).pack(side="right", padx=8)
+    self.hab_valider = valider
+    return f, nom, code, init, maxi, lignes, ajouter
+
+
+@methode
+def hab_supprimer_catalogue(self, c):
+    if messagebox.askyesno("Retirer", f"Retirer « {c['nom']} » du catalogue ?\nLes articles déjà notés chez les agents restent.", parent=self.racine):
+        self.hab["catalogue"] = [x for x in self.hab["catalogue"] if x is not c]
+        self.hab_cat_choisi = None
+        self.hab_sauver()
+
+
+@methode
+def hab_importer_agents(self, chemin=None):
+    chemin = chemin or filedialog.askopenfilename(parent=self.racine, title="Ta liste d'agents (Excel)",
+                                                  filetypes=[("Excel ou CSV", "*.xlsx *.xls *.csv *.txt"), ("Tous les fichiers", "*.*")])
+    if not chemin:
+        return
+    try:
+        trouves = hab_lire_agents(hab_lignes_fichier(chemin))
+    except Exception as e:
+        journal(f"Habillement : liste d'agents illisible ({e})")
+        return messagebox.showwarning("Agents", "Ce fichier ne se lit pas. Enregistre-le en .xlsx depuis Excel et réessaie.", parent=self.racine)
+    if not trouves:
+        return messagebox.showwarning("Agents", "Aucun agent trouvé. Il faut une colonne « Agent » ou « Nom », et soit une colonne "
+                                                "« Article » (+ « Taille »), soit une colonne par article avec la taille dedans.", parent=self.racine)
+    self.hab["agents"], ajout, maj = hab_fusionner_agents(self.hab.get("agents", []), trouves)
+    self.hab_sauver()
+    self.toast(f"Agents : {ajout} ajouté{'s' if ajout > 1 else ''}, {maj} mis à jour")
+    return ajout, maj
+
+
 # ---------- Historique (e-Atal) ----------
 
 @methode
@@ -8058,12 +8573,13 @@ def hab_exporter(self):
         if chemin.lower().endswith(".csv"):
             Path(chemin).write_text(hab_csv(self.hab["articles"], self.hab["commandes"]), encoding="utf-8", newline="")
         else:
-            Path(chemin).write_bytes(hab_xlsx(hab_feuilles(self.hab["articles"], self.hab["commandes"], demandes=self.hab.get("demandes", []))))
+            Path(chemin).write_bytes(hab_xlsx(hab_feuilles(self.hab["articles"], self.hab["commandes"], demandes=self.hab.get("demandes", []),
+                                                           agents=self.hab.get("agents", []), catalogue=self.hab.get("catalogue", []))))
     except OSError as e:
         messagebox.showerror("Export", f"Impossible d'écrire le fichier :\n{e}", parent=self.racine)
         return
     self.hab_dernier_export = chemin
-    self.toast("Exporté : récap, articles, commandes, réceptions et historique e-Atal" if chemin.lower().endswith(".xlsx") else "Récap exporté")
+    self.toast("Exporté : récap, articles, commandes, réceptions, historique e-Atal et agents" if chemin.lower().endswith(".xlsx") else "Récap exporté")
 
 
 @methode
