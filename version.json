@@ -1,6 +1,6 @@
 {
-  "version": "3.8.2",
+  "version": "3.8.3",
   "plugin": "1.4.9",
-  "notes": "Commandes liées à e-Atal : les demandes en cours sont dans Commandes > « Demandes e-Atal en cours » (l'Historique ne garde que les passées). « Faire la commande » crée la commande avec son n° DIH ; quand e-Atal la dit livrée au prochain import, elle est réceptionnée toute seule.",
-  "sha256": "34789631c4f5fbca8b0262e186f93f01c053c0fa3c7b01be17e169c0ee6a2b31"
+  "notes": "Demandes e-Atal : l'agent se choisit dans ta liste, et tu notes l'article et la taille (repris par « Faire la commande »). Une taille ou un article tapé à la main est gardé dans le catalogue pour la fois suivante.",
+  "sha256": "168c80d7e5c8803ae863fbb1ecb91c24f47dffc9eb9c7f3ec7d09a778e3de47d"
 }

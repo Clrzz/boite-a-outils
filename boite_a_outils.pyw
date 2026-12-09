@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.8.2"
+VERSION = "3.8.3"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -2142,6 +2142,10 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.8.3", "Demandes complètes et tailles retenues", [
+        "Fiche d'une demande e-Atal : l'agent se choisit dans ta liste, et tu notes l'article et la taille. « Faire la commande » les reprend",
+        "Une taille (ou un article) que tu tapes à la main est gardée dans le catalogue, et proposée la fois suivante",
+    ]),
     ("3.8.2", "Commandes liées à e-Atal", [
         "Commandes > « Demandes e-Atal en cours » : tes demandes pas encore livrées sont là, plus dans l'Historique (qui ne garde que les passées)",
         "« Faire la commande » sur une demande : la commande est créée avec son n° DIH. Tu peux aussi choisir le DIH dans n'importe quelle commande",
@@ -6939,6 +6943,24 @@ def hab_remettre_aux_agents(hab):
         c["remis"] = True
 
 
+def hab_retenir_taille(hab, article, taille):
+    """Une taille (ou un article) tapée à la main est gardée dans le catalogue, pour être proposée la fois suivante.
+    Les articles de la dotation collective gardent leurs propres tailles."""
+    article, taille = " ".join(str(article or "").split()), str(taille or "").strip()
+    if not article:
+        return
+    cle = hab_sans_accents(article)
+    if any(hab_sans_accents(a.get("nom", "")) == cle for a in hab.get("articles", [])):
+        return
+    cat = hab.setdefault("catalogue", [])
+    c = next((c for c in cat if hab_sans_accents(c.get("nom", "")) == cle), None)
+    if c is None:
+        c = {"id": hab_id("c"), "code": "", "nom": article, "init": 1, "max": 1, "tailles": []}
+        cat.append(c)
+    if taille and taille.upper() not in (t.upper() for t in c.setdefault("tailles", [])):
+        c["tailles"].append(taille)
+
+
 def hab_agents_depart():
     return [{"id": hab_id("g"), "nom": n, "grade": "", "notes": "", "articles": []} for n in HAB_AGENTS_EATAL]
 
@@ -7118,10 +7140,11 @@ def hab_feuilles(articles, commandes, aujourdhui=None, demandes=(), agents=(), c
                           int(x.get("qte", 0)), c.get("bon", ""), hab_fr(c.get("date")), c.get("agent") or "Dotation collective"])
     recap = [["Article", "Taille", "Dotation", "Commandé (cycle)", "Reçu (cycle)", "Reste", "Échéance"],
              *hab_lignes_recap(articles, commandes, aujourdhui)]
-    hist = [["N° e-Atal", "N° Atal", "Saisie le", "Nature", "Objet", "Agent", "Description", "État", "Livraison", "Dernière modif."]]
+    hist = [["N° e-Atal", "N° Atal", "Saisie le", "Nature", "Objet", "Agent", "Description", "État", "Livraison", "Dernière modif.", "Article", "Taille"]]
     for d in sorted(demandes, key=lambda d: (d.get("saisie", ""), d.get("num", "")), reverse=True):
         hist.append([d.get("num", ""), d.get("atal", ""), hab_fr(d.get("saisie")), d.get("nature", ""), d.get("objet", ""),
-                     d.get("agent", ""), d.get("description", ""), d.get("etat", ""), d.get("livraison", ""), hab_fr(d.get("modif"))])
+                     d.get("agent", ""), d.get("description", ""), d.get("etat", ""), d.get("livraison", ""), hab_fr(d.get("modif")),
+                     d.get("article", ""), d.get("taille", "")])
     ag = [["Agent", "Grade", "Article", "Taille", "Quantité", "Remis le", "Notes"]]
     for a in sorted(agents, key=lambda a: hab_sans_accents(a.get("nom", ""))):
         for x in a.get("articles", []) or [{}]:
@@ -8024,12 +8047,14 @@ def hab_maj_commandes(self):
     if eatal:
         self.hab_aide_cmd.config(text="Tes demandes e-Atal pas encore livrées. « Faire la commande » crée la commande liée à son n° DIH : "
                                       "quand e-Atal la dira livrée (au prochain import), elle sera réceptionnée toute seule.")
-        self.hab_colonnes(t, (("num", "N° e-Atal", 100, "w"), ("saisie", "Saisie le", 80, "w"), ("objet", "Objet", 170, "w"),
-                              ("agent", "Agent", 140, "w"), ("etat", "État", 110, "w"), ("livr", "Livraison", 90, "w"), ("cmd", "Commande", 90, "w")))
+        self.hab_colonnes(t, (("num", "N° e-Atal", 100, "w"), ("saisie", "Saisie le", 80, "w"), ("objet", "Objet", 130, "w"),
+                              ("agent", "Agent", 130, "w"), ("article", "Article", 150, "w"), ("etat", "État", 100, "w"),
+                              ("livr", "Livraison", 80, "w"), ("cmd", "Commande", 70, "w")))
         liees = {c.get("dih") for c in self.hab["commandes"] if c.get("dih")}
         for d in dem_cours:
             t.insert("", "end", iid="dem:" + d["num"], tags=("partiel",),
-                     values=(d["num"], hab_fr(d.get("saisie")), d.get("objet", ""), d.get("agent", ""), d.get("etat", ""),
+                     values=(d["num"], hab_fr(d.get("saisie")), d.get("objet", ""), d.get("agent", ""),
+                             " · ".join(v for v in (d.get("article", ""), d.get("taille", "")) if v), d.get("etat", ""),
                              d.get("livraison", ""), "Faite" if d["num"] in liees else "À faire"))
         if dem_cours:
             t.selection_set("dem:" + dem_cours[0]["num"])
@@ -8081,7 +8106,11 @@ def hab_commander_demande(self):
     res = self.hab_form_commande(agent=agent)
     if res:
         self.hab_choix_dih.set(next((x for x in self.hab_choix_dih["values"] if x.startswith(d["num"])), d["num"]))
-        notes = res[6]
+        art, taille, notes = res[1], res[2], res[6]
+        if agent and d.get("article"):
+            art.set(d["article"])
+            art.event_generate("<<ComboboxSelected>>")
+            taille.set(d.get("taille", ""))
         if d.get("description") and not notes.get():
             notes.insert(0, d["description"])
     return res
@@ -8335,6 +8364,7 @@ def hab_form_agent(self, a=None):
             if q is None or d is None:
                 return messagebox.showwarning("Agent", f"Ligne « {ca.get().strip()} » : quantité (1 ou plus) ou date (JJ/MM/AAAA) à corriger.", parent=f)
             articles.append({"article": ca.get().strip(), "taille": ct.get().strip(), "qte": q, "date": d})
+            hab_retenir_taille(self.hab, ca.get(), ct.get())
         nouveau = {"id": (a or {}).get("id") or hab_id("g"), "nom": n, "grade": grade.get().strip(), "notes": notes.get().strip(), "articles": articles}
         if a:
             self.hab["agents"] = [nouveau if x is a else x for x in self.hab["agents"]]
@@ -8622,22 +8652,41 @@ def hab_modifier_demande(self, d=None):
         return self.toast("Choisis une demande dans la liste", "attention")
     f, corps, boutons = self.hab_fenetre(f"Demande {d['num']}", f"N° Atal {d.get('atal') or '-'} · saisie le {hab_fr(d.get('saisie')) or '-'}")
     objet = hab_champ(corps, "Objet", d.get("objet", ""), 24)
-    agent = hab_champ(corps, "Agent", d.get("agent", ""), 24, colonne=1)
-    etat = hab_champ(corps, "État", d.get("etat", ""), 24, ligne=1)
-    livr = hab_liste(corps, "Livraison", ["En attente", "Partielle", "Livrée", "Refusée"], d.get("livraison", "En attente"), 24, ligne=1, colonne=1)
-    desc = hab_champ(corps, "Description", d.get("description", ""), 52, ligne=2)
+    libelle(corps, "Agent", 9, GRIS).grid(row=0, column=1, sticky="w", pady=(8, 2))
+    agent = ttk.Combobox(corps, width=22, font=police(10), values=[a["nom"] for a in self.hab.get("agents", [])])
+    agent.set(d.get("agent", ""))
+    agent.grid(row=1, column=1, sticky="ew", padx=(0, 12), ipady=1)
+    # l'article et la taille demandés (catalogue + tes articles)
+    noms_art = [x["nom"] for x in self.hab.get("catalogue", [])]
+    noms_art += [a["nom"] for a in self.hab["articles"] if a["nom"] not in noms_art]
+    libelle(corps, "Article", 9, GRIS).grid(row=2, column=0, sticky="w", pady=(8, 2))
+    article = ttk.Combobox(corps, width=22, font=police(10), values=noms_art)
+    article.set(d.get("article", ""))
+    article.grid(row=3, column=0, sticky="ew", padx=(0, 12), ipady=1)
+    libelle(corps, "Taille", 9, GRIS).grid(row=2, column=1, sticky="w", pady=(8, 2))
+    taille = ttk.Combobox(corps, width=22, font=police(10),
+                          values=hab_tailles_connues(d.get("article", ""), self.hab["articles"], self.hab.get("catalogue", [])))
+    taille.set(d.get("taille", ""))
+    taille.grid(row=3, column=1, sticky="ew", padx=(0, 12), ipady=1)
+    article.bind("<<ComboboxSelected>>", lambda e: taille.configure(
+        values=hab_tailles_connues(article.get(), self.hab["articles"], self.hab.get("catalogue", []))))
+    etat = hab_champ(corps, "État", d.get("etat", ""), 24, ligne=2)
+    livr = hab_liste(corps, "Livraison", ["En attente", "Partielle", "Livrée", "Refusée"], d.get("livraison", "En attente"), 24, ligne=2, colonne=1)
+    desc = hab_champ(corps, "Description", d.get("description", ""), 52, ligne=3)
     desc.grid(columnspan=2)
 
     def valider():
-        d.update(objet=objet.get().strip(), agent=agent.get().strip(), etat=etat.get().strip(), livraison=livr.get(),
-                 description=desc.get().strip(), modif=hab_aujourdhui())
+        d.update(objet=objet.get().strip(), agent=" ".join(agent.get().split()), etat=etat.get().strip(), livraison=livr.get(),
+                 description=desc.get().strip(), modif=hab_aujourdhui(),
+                 article=" ".join(article.get().split()), taille=taille.get().strip())
+        hab_retenir_taille(self.hab, d["article"], d["taille"])
         f.destroy()
         self.hab_sauver()
         self.toast("Demande modifiée")
     Bouton(boutons, "Enregistrer", valider, "principal").pack(side="right")
     Bouton(boutons, "Annuler", f.destroy).pack(side="right", padx=8)
     self.hab_valider = valider
-    return f, objet, agent, etat, livr, desc
+    return f, objet, agent, etat, livr, desc, article, taille
 
 
 @methode
@@ -8962,6 +9011,7 @@ def hab_form_commande(self, c=None, article=None, agent=None):
             nouvelle["articleId"] = next(a for a in self.hab["articles"] if a["nom"] == choix_art.get())["id"]
         else:
             nouvelle.update(agent=choix_pour.get(), article=" ".join(choix_art.get().split()))
+            hab_retenir_taille(self.hab, nouvelle["article"], nouvelle["taille"])
             if c and c.get("remis") and c.get("agent") == nouvelle["agent"]:
                 nouvelle["remis"] = True
         if c:
