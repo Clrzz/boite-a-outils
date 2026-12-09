@@ -81,6 +81,7 @@ REGLAGES_DEFAUT = {
     "notifications": True,       # petites alertes Windows (surchauffe, disque plein, fin de partie...)
     "alerte_disque": 90,         # % de remplissage à partir duquel un disque est signalé
     "seuil_place": 10,           # Go récupérables à partir desquels « Tu peux libérer… » apparaît dans À faire
+    "seuil_redemarrage": 7,      # jours sans vrai redémarrage avant de le conseiller dans À faire
     "auto_profil": False,        # changer de profil tout seul quand un jeu démarre / s'arrête
     "profil_en_jeu": "Jeu",
     "accent": "Cyan",            # couleur des boutons : Cyan, Rose, Violet ou Vert
@@ -3245,6 +3246,7 @@ def page_accueil(self, cadre):
     self.racine.after(500, self.maj_mesures)
     self.racine.after(800, self.maj_disques_dash)
     self.racine.after(90 * 1000, self.verifier_place_liberable)
+    self.racine.after(120 * 1000, self.verifier_redemarrage)
     self.racine.after(1500, self.suivre_musique)
     self.racine.after(5 * 60 * 1000, self.sauver_historique_regulierement)
 
@@ -3752,6 +3754,47 @@ def verifier_place_liberable(self):
     self.en_fond(mesurer_place_liberable, ensuite)
 
 
+
+# =============================================================
+#  🔁 REDÉMARRAGE  -  « Arrêter » ne remet pas Windows à zéro, « Redémarrer » si
+# =============================================================
+
+def duree_allume():
+    """Secondes depuis le dernier vrai démarrage de Windows (le démarrage rapide ne compte pas comme un redémarrage)."""
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.GetTickCount64.restype = ctypes.c_uint64
+        return ctypes.windll.kernel32.GetTickCount64() / 1000
+    try:
+        return float(open("/proc/uptime").read().split()[0])
+    except OSError:
+        return 0.0
+
+
+@methode
+def verifier_redemarrage(self):
+    try:
+        jours = duree_allume() / 86400
+        if jours >= float(REGLAGES.get("seuil_redemarrage", 7)):
+            self.tache("redemarrage", "info", f"Pas redémarré depuis {jours:.0f} jours",
+                       "« Arrêter » ne remet pas Windows à zéro : un vrai redémarrage enlève les petits ralentissements "
+                       "et finit les mises à jour.", "Redémarrer", self.proposer_redemarrage)
+        else:
+            self.tache_finie("redemarrage")
+    finally:   # on revérifie toutes les 6 heures
+        self.racine.after(6 * 3600 * 1000, self.verifier_redemarrage)
+
+
+@methode
+def proposer_redemarrage(self):
+    if getattr(self, "jeu_actuel", None):
+        self.toast(f"Tu es sur {self.jeu_actuel} : redémarre plutôt après ta partie.")
+        return
+    if messagebox.askyesno("Redémarrer", "Redémarrer le PC maintenant ?\n\nEnregistre ce qui est ouvert avant de dire oui."):
+        journal("Redémarrage demandé depuis la boîte")
+        subprocess.Popen(["shutdown", "/r", "/t", "5"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
 # =============================================================
 #  🩺 SANTÉ DU PC  -  bilan, refroidissement, disques, mises à jour, diagnostic
 # =============================================================
@@ -3976,6 +4019,7 @@ def page_sante(self, cadre):
 
     # ----- Souris et clavier -----
     self.onglet_clics(onglets.ajouter("Souris et clavier"))
+    self.onglet_ecran(onglets.ajouter("Écran"))
 
     self.racine.after(3000, self.verifier_maj)
     self.racine.after(4000, self.verifier_disques)
@@ -4486,6 +4530,131 @@ def afficher_test_clics(self):
                 row=ligne, column=i, sticky="w", padx=(0, 28))
     texte, couleur = self.compteur_clics.verdict()
     self.verdict_clics.config(text=texte, fg=couleur)
+
+
+# =============================================================
+#  🖥 ÉCRAN  -  tourne-t-il vraiment à sa fréquence max ? + test des pixels morts
+# =============================================================
+COULEURS_PIXELS = (("Noir", "#000000"), ("Blanc", "#ffffff"), ("Rouge", "#ff0000"), ("Vert", "#00ff00"), ("Bleu", "#0000ff"))
+
+
+def lire_ecrans():
+    """Chaque écran branché : nom, résolution, fréquence actuelle, et la plus haute possible à cette résolution."""
+    if sys.platform != "win32":
+        return []
+    import ctypes
+    from ctypes import c_uint16, c_uint32, c_int32, c_int16, c_wchar
+
+    class DEVMODEW(ctypes.Structure):
+        _fields_ = [("nom", c_wchar * 32), ("spec", c_uint16), ("pilote", c_uint16), ("taille", c_uint16),
+                    ("extra", c_uint16), ("champs", c_uint32), ("x", c_int32), ("y", c_int32), ("orientation", c_uint32),
+                    ("sortie_fixe", c_uint32), ("couleur", c_int16), ("duplex", c_int16), ("resolution_y", c_int16),
+                    ("tt", c_int16), ("collate", c_int16), ("formulaire", c_wchar * 32), ("log_pixels", c_uint16),
+                    ("bits", c_uint32), ("largeur", c_uint32), ("hauteur", c_uint32), ("drapeaux", c_uint32),
+                    ("hz", c_uint32), ("icm1", c_uint32), ("icm2", c_uint32), ("media", c_uint32), ("tramage", c_uint32),
+                    ("res1", c_uint32), ("res2", c_uint32), ("pan_l", c_uint32), ("pan_h", c_uint32)]
+
+    class DISPLAY_DEVICEW(ctypes.Structure):
+        _fields_ = [("cb", c_uint32), ("nom", c_wchar * 32), ("texte", c_wchar * 128), ("etat", c_uint32),
+                    ("id", c_wchar * 128), ("cle", c_wchar * 128)]
+
+    user32 = ctypes.windll.user32
+    ecrans, i = [], 0
+    while True:
+        carte = DISPLAY_DEVICEW(cb=ctypes.sizeof(DISPLAY_DEVICEW))
+        if not user32.EnumDisplayDevicesW(None, i, ctypes.byref(carte), 0):
+            break
+        i += 1
+        if not carte.etat & 1:                      # pas branché au bureau
+            continue
+        actuel = DEVMODEW(taille=ctypes.sizeof(DEVMODEW))
+        if not user32.EnumDisplaySettingsW(carte.nom, -1, ctypes.byref(actuel)):
+            continue
+        hz_max, n, mode = actuel.hz, 0, DEVMODEW(taille=ctypes.sizeof(DEVMODEW))
+        while user32.EnumDisplaySettingsW(carte.nom, n, ctypes.byref(mode)):
+            if (mode.largeur, mode.hauteur) == (actuel.largeur, actuel.hauteur):
+                hz_max = max(hz_max, mode.hz)
+            n += 1
+        moniteur = DISPLAY_DEVICEW(cb=ctypes.sizeof(DISPLAY_DEVICEW))
+        nom = moniteur.texte if user32.EnumDisplayDevicesW(carte.nom, 0, ctypes.byref(moniteur), 0) else carte.nom
+        ecrans.append({"nom": nom.strip() or f"Écran {len(ecrans) + 1}", "largeur": actuel.largeur,
+                       "hauteur": actuel.hauteur, "hz": actuel.hz, "hz_max": hz_max})
+    return ecrans
+
+
+def verdict_ecran(e):
+    """(phrase, couleur) pour un écran."""
+    if e["hz"] + 2 < e["hz_max"]:
+        return (f"Bloqué à {e['hz']} Hz alors qu'il peut aller à {e['hz_max']} Hz : tes jeux paraissent moins fluides "
+                "que prévu. Règle-le dans Windows (Paramètres d'affichage avancés > Fréquence d'actualisation)."), ROUGE
+    return f"À fond : {e['hz']} Hz, le maximum à cette résolution.", VERT
+
+
+@methode
+def onglet_ecran(self, page):
+    tete = tk.Frame(page, bg=CARTE)
+    tete.pack(fill="x")
+    libelle(tete, "Ton écran", 13, TEXTE, True).pack(side="left")
+    Bouton(tete, "🪟 Régler dans Windows", lambda: os.startfile("ms-settings:display-advanced"), petit=True).pack(side="right")
+    Bouton(tete, "🔄 Vérifier", self.verifier_ecrans, petit=True).pack(side="right", padx=8)
+    libelle(page, "Un écran 165 Hz réglé par erreur à 60 Hz, ça arrive souvent (nouveau câble, mise à jour du pilote) : "
+                  "les jeux paraissent alors saccadés même avec beaucoup de FPS.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 8))
+    self.liste_ecrans = tk.Frame(page, bg=CARTE)
+    self.liste_ecrans.pack(fill="x")
+    libelle(page, "Test des pixels morts", 13, TEXTE, True).pack(fill="x", pady=(18, 0))
+    libelle(page, "L'écran passe en plein écran d'une seule couleur. Cherche un point qui ne change pas. "
+                  "Clic ou Espace : couleur suivante. Échap : quitter.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 8))
+    Bouton(page, "▶ Lancer le test", self.test_pixels, petit=True).pack(anchor="w")
+    self.verifier_ecrans()
+
+
+@methode
+def verifier_ecrans(self):
+    def ensuite(ecrans):
+        vider(self.liste_ecrans)
+        if not ecrans:
+            libelle(self.liste_ecrans, "Je n'arrive pas à lire les écrans.", 10, GRIS).pack(fill="x")
+            return
+        for e in ecrans:
+            phrase, couleur = verdict_ecran(e)
+            ligne = tk.Frame(self.liste_ecrans, bg=CARTE)
+            ligne.pack(fill="x", pady=3)
+            libelle(ligne, f"{e['nom']}  ·  {e['largeur']}×{e['hauteur']}", 10, TEXTE, True).pack(anchor="w")
+            libelle(ligne, phrase, 10, couleur, largeur=860).pack(anchor="w")
+        self.ecrans_lus = ecrans
+    self.en_fond(lire_ecrans, ensuite)
+
+
+@methode
+def test_pixels(self):
+    f = tk.Toplevel(self.racine)
+    f.attributes("-fullscreen", True)
+    f.attributes("-topmost", True)
+    f.configure(cursor="none")
+    etape = {"n": 0}
+    aide = tk.Label(f, text="Clic ou Espace : couleur suivante  ·  Échap : quitter", font=police(11), bg="#000000", fg="#555555")
+
+    def montrer():
+        if etape["n"] >= len(COULEURS_PIXELS):
+            f.destroy()
+            return
+        nom, couleur = COULEURS_PIXELS[etape["n"]]
+        f.configure(bg=couleur)
+        if etape["n"] == 0:
+            aide.place(relx=0.5, rely=0.5, anchor="center")
+        else:
+            aide.place_forget()
+
+    def suivante(_=None):
+        etape["n"] += 1
+        montrer()
+    f.bind("<Button-1>", suivante)
+    f.bind("<space>", suivante)
+    f.bind("<Escape>", lambda e: f.destroy())
+    aide.bind("<Button-1>", suivante)
+    montrer()
+    f.focus_force()
+    self.fenetre_pixels = f
 
 
 # =============================================================
@@ -6214,6 +6383,8 @@ def page_reglages(self, cadre):
     ligne(alertes, "alerte_disque", "nombre", "Signaler un disque rempli à plus de (%)", "Un SSD trop plein ralentit. Conseillé : 90.")
     ligne(alertes, "seuil_place", "nombre", "Proposer un nettoyage à partir de (Go)",
           "Une fois par jour, je mesure ce qui peut être nettoyé (fichiers temporaires, caches, vieux clips). Rien n'est supprimé sans ton accord.")
+    ligne(alertes, "seuil_redemarrage", "nombre", "Conseiller un redémarrage après (jours)",
+          "« Arrêter » ne remet pas Windows à zéro (démarrage rapide) : seul « Redémarrer » le fait. Conseillé : 7.")
     libelle(alertes, "Une alerte ne part que si le souci dure une dizaine de secondes, et jamais deux fois de suite pour la même chose.",
             9, GRIS, largeur=860).pack(fill="x", pady=(10, 0))
 
@@ -6282,7 +6453,7 @@ def page_reglages(self, cadre):
 @methode
 def sauver_reglages(self):
     nouveaux = {}
-    limites = {"alerte_cpu": (50, 105), "alerte_gpu": (50, 100), "alerte_disque": (50, 99), "seuil_place": (1, 500)}
+    limites = {"alerte_cpu": (50, 105), "alerte_gpu": (50, 100), "alerte_disque": (50, 99), "seuil_place": (1, 500), "seuil_redemarrage": (1, 60)}
     for cle, (sorte, w) in self.champs_reglages.items():
         if sorte == "oui_non":
             nouveaux[cle] = w.get()
