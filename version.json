@@ -1,6 +1,6 @@
 {
-  "version": "3.8.1",
+  "version": "3.8.2",
   "plugin": "1.4.9",
-  "notes": "Commander pour un agent : dans « Nouvelle commande », choisis « Pour » un agent, l'article du catalogue et sa taille (la dotation collective reste à part). Bouton « Commander » dans la fiche d'un agent ; une fois reçue, l'article s'ajoute à sa fiche.",
-  "sha256": "d39897eaf7fecd65d08e72c00ca0724dbd8c41cf18cdf6ed7fb17ed9a4dc904f"
+  "notes": "Commandes liées à e-Atal : les demandes en cours sont dans Commandes > « Demandes e-Atal en cours » (l'Historique ne garde que les passées). « Faire la commande » crée la commande avec son n° DIH ; quand e-Atal la dit livrée au prochain import, elle est réceptionnée toute seule.",
+  "sha256": "34789631c4f5fbca8b0262e186f93f01c053c0fa3c7b01be17e169c0ee6a2b31"
 }
