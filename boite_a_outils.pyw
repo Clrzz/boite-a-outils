@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.5.2"
+VERSION = "3.6.0"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -92,6 +92,7 @@ REGLAGES_DEFAUT = {
     "mini_opacite": "Discrète",  # Opaque, Normale, Discrète, Très discrète, Fond invisible
     "mini_taille": "Petite",     # Petite ou Normale
     "mini_sens": "En ligne",     # En ligne ou En colonne
+    "lum_jour": 80, "lum_soir": 45, "lum_nuit": 15,   # % de luminosité des ambiances (touche Luminosité)
     "heure_mini": False,         # l'heure dans la mini-fenêtre (clic droit > Chiffres affichés)
     "mini_caches": [],           # chiffres masqués : cpu, gpu, charge, vram, ram, ping, partie
 }
@@ -2141,6 +2142,11 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.6.0", "Écran, luminosité et redémarrage", [
+        "Santé du PC > Écran : vérifie que ton écran tourne à sa fréquence max (165 Hz et pas 60), et test des pixels morts",
+        "Luminosité de l'écran : Jour, Soir, Nuit, dans Santé du PC > Écran et sur la nouvelle touche Stream Deck « Luminosité » (plugin 1.4.9, à réinstaller dans Réglages > Stream Deck)",
+        "À faire : « Pas redémarré depuis X jours » après 7 jours, avec un bouton Redémarrer (réglable dans Réglages > Alertes)",
+    ]),
     ("3.5.2", "L'heure dans la mini-fenêtre", [
         "Mini-fenêtre : l'heure en option (clic droit > Chiffres affichés, ou Réglages > Jeux), pratique en plein écran",
         "Mini-fenêtre : elle ne dépasse plus du bord de l'écran quand un chiffre s'ajoute (durée de partie)",
@@ -4601,6 +4607,16 @@ def onglet_ecran(self, page):
                   "les jeux paraissent alors saccadés même avec beaucoup de FPS.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 8))
     self.liste_ecrans = tk.Frame(page, bg=CARTE)
     self.liste_ecrans.pack(fill="x")
+    libelle(page, "Luminosité", 13, TEXTE, True).pack(fill="x", pady=(18, 0))
+    libelle(page, "Change la vraie luminosité de l'écran, comme ses boutons. Aussi sur le Stream Deck (touche « Luminosité »). "
+                  "Les pourcentages se règlent dans Réglages > Général. Si rien ne bouge : active « DDC/CI » dans le menu de l'écran.",
+            9, GRIS, largeur=860).pack(fill="x", pady=(2, 8))
+    rangee = tk.Frame(page, bg=CARTE)
+    rangee.pack(fill="x")
+    for nom in AMBIANCES:
+        Bouton(rangee, nom, lambda n=nom: self.bouton_luminosite(n), petit=True).pack(side="left", padx=(0, 8))
+    self.info_lum = libelle(rangee, "", 10, GRIS)
+    self.info_lum.pack(side="left", padx=8)
     libelle(page, "Test des pixels morts", 13, TEXTE, True).pack(fill="x", pady=(18, 0))
     libelle(page, "L'écran passe en plein écran d'une seule couleur. Cherche un point qui ne change pas. "
                   "Clic ou Espace : couleur suivante. Échap : quitter.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 8))
@@ -4655,6 +4671,114 @@ def test_pixels(self):
     montrer()
     f.focus_force()
     self.fenetre_pixels = f
+
+
+# =============================================================
+#  🔆 LUMINOSITÉ  -  la vraie luminosité de l'écran (DDC/CI), pas un filtre
+# =============================================================
+AMBIANCES = ("Jour", "Soir", "Nuit")
+VERROU_LUM = threading.Lock()   # un seul réglage à la fois (Stream Deck et fenêtre)
+
+
+def ambiances_luminosite():
+    """[(nom, %)] du plus clair au plus sombre, d'après les réglages."""
+    defauts = {"Jour": 80, "Soir": 45, "Nuit": 15}
+    return [(nom, int(REGLAGES.get("lum_" + nom.lower(), defauts[nom]))) for nom in AMBIANCES]
+
+
+def ambiance_suivante(actuelle):
+    """La première ambiance nettement plus sombre que `actuelle` (%), sinon on revient à Jour."""
+    for nom, valeur in ambiances_luminosite():
+        if valeur < actuelle - 2:
+            return nom, valeur
+    return ambiances_luminosite()[0]
+
+
+def nom_ambiance(valeur):
+    return min(ambiances_luminosite(), key=lambda a: abs(a[1] - valeur))[0]
+
+
+def _ecrans_physiques():
+    """Poignées Windows des écrans physiques (dxva2). À refermer avec DestroyPhysicalMonitor."""
+    import ctypes
+    from ctypes import wintypes
+
+    class PHYSICAL_MONITOR(ctypes.Structure):
+        _fields_ = [("hPhysicalMonitor", wintypes.HANDLE), ("szPhysicalMonitorDescription", ctypes.c_wchar * 128)]
+    dxva2, trouves = ctypes.windll.dxva2, []
+    rappel_t = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+
+    def rappel(hmon, hdc, rect, param):
+        n = wintypes.DWORD()
+        if dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, ctypes.byref(n)) and n.value:
+            tab = (PHYSICAL_MONITOR * n.value)()
+            if dxva2.GetPhysicalMonitorsFromHMONITOR(hmon, n.value, tab):
+                trouves.extend(m.hPhysicalMonitor for m in tab)
+        return True
+    ctypes.windll.user32.EnumDisplayMonitors(None, None, rappel_t(rappel), 0)
+    return dxva2, trouves
+
+
+def luminosite(regler=None):
+    """Lit (et règle si `regler` est un %) la luminosité des écrans qui acceptent DDC/CI.
+    Renvoie le % du premier écran qui répond, ou None si aucun ne répond."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    try:
+        dxva2, ecrans = _ecrans_physiques()
+    except (OSError, AttributeError):
+        return None
+    valeur = None
+    try:
+        for e in ecrans:
+            if regler is not None and dxva2.SetMonitorBrightness(e, int(regler)) and valeur is None:
+                valeur = int(regler)
+            mini, actu, maxi = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_ulong()
+            if regler is None and dxva2.GetMonitorBrightness(e, ctypes.byref(mini), ctypes.byref(actu), ctypes.byref(maxi)):
+                if valeur is None and maxi.value > mini.value:
+                    valeur = round(100 * (actu.value - mini.value) / (maxi.value - mini.value))
+    finally:
+        for e in ecrans:
+            dxva2.DestroyPhysicalMonitor(e)
+    return valeur
+
+
+@methode
+def etat_luminosite(self):
+    """{"valeur", "ambiance"} ou None. Lu une fois puis gardé en mémoire : DDC/CI est lent."""
+    if not hasattr(self, "lum_valeur"):
+        self.lum_valeur = luminosite()
+    v = self.lum_valeur
+    return None if v is None else {"valeur": v, "ambiance": nom_ambiance(v)}
+
+
+@methode
+def changer_luminosite(self, nom=None):
+    """Passe à l'ambiance `nom`, ou à la suivante. Appelée par le Stream Deck (fil du serveur) ou un bouton."""
+    with VERROU_LUM:
+        actuel = self.etat_luminosite()
+        if nom in dict(ambiances_luminosite()):
+            cible = (nom, dict(ambiances_luminosite())[nom])
+        else:
+            cible = ambiance_suivante(actuel["valeur"] if actuel else 100)
+        v = luminosite(cible[1])
+        if v is None:
+            return None
+        self.lum_valeur = v
+        return {"valeur": v, "ambiance": cible[0]}
+
+
+@methode
+def bouton_luminosite(self, nom):
+    self.info_lum.config(text="…", fg=GRIS)
+
+    def ensuite(res):
+        if isinstance(res, dict):
+            self.info_lum.config(text=f"{res['ambiance']} : {res['valeur']} %", fg=VERT)
+        else:
+            self.info_lum.config(text="L'écran ne répond pas : active « DDC/CI » dans son menu.", fg=ORANGE)
+    self.en_fond(lambda: self.changer_luminosite(nom), ensuite)
 
 
 # =============================================================
@@ -6373,6 +6497,9 @@ def page_reglages(self, cadre):
     ligne(general, "dossier_a_ranger", "dossier", "Dossier à ranger", "Utilisé par Entretien > Ranger.")
     ligne(general, "dossier_medal", "dossier", "Dossier des clips Medal", "Utilisé par Entretien > Nettoyer.")
     ligne(general, "jours_clips", "nombre", "Garder les clips Medal pendant (jours)", "Les clips plus vieux sont proposés au nettoyage.")
+    for nom, conseil in (("jour", 80), ("soir", 45), ("nuit", 15)):
+        ligne(general, "lum_" + nom, "nombre", f"Luminosité « {nom.capitalize()} » (%)",
+              f"Pour la touche Stream Deck « Luminosité » et Santé du PC > Écran. Conseillé : {conseil}.")
 
     alertes = onglets.ajouter("Alertes")
     barre_enregistrer(alertes)
@@ -6453,7 +6580,7 @@ def page_reglages(self, cadre):
 @methode
 def sauver_reglages(self):
     nouveaux = {}
-    limites = {"alerte_cpu": (50, 105), "alerte_gpu": (50, 100), "alerte_disque": (50, 99), "seuil_place": (1, 500), "seuil_redemarrage": (1, 60)}
+    limites = {"alerte_cpu": (50, 105), "alerte_gpu": (50, 100), "alerte_disque": (50, 99), "seuil_place": (1, 500), "seuil_redemarrage": (1, 60), "lum_jour": (0, 100), "lum_soir": (0, 100), "lum_nuit": (0, 100)}
     for cle, (sorte, w) in self.champs_reglages.items():
         if sorte == "oui_non":
             nouveaux[cle] = w.get()
@@ -6723,6 +6850,9 @@ class ServeurLocal(http.server.BaseHTTPRequestHandler):
             if valeur == "montrer":
                 self.app.file_icone.put("ouvrir")   # une 2e boîte à outils a été lancée : on montre la 1re
             self.repondre(200, {"ok": True})
+        elif quoi == "luminosite":
+            res = self.app.changer_luminosite(None if valeur == "suivante" else valeur)
+            self.repondre(200, {"ok": res is not None, **(res or {})})
         elif quoi == "pc" and valeur in ("veille", "verrouiller", "eteindre", "redemarrer", "ecrans"):
             self.repondre(200, {"ok": True})
             action_pc(valeur)
@@ -6755,6 +6885,7 @@ def etat_pour_api(self):
         "musique": getattr(self, "titre_musique", None), "micro_coupe": getattr(self, "micro_coupe", None),
         "sons": [],   # (l'ancien plugin Stream Deck attend encore cette clé)
         "profils": list(REGLAGES["profils"]),
+        "luminosite": self.etat_luminosite(),
     }
 
 

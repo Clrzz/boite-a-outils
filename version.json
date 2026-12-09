@@ -1,6 +1,6 @@
 {
-  "version": "3.5.2",
-  "plugin": "1.4.8",
-  "notes": "Mini-fenêtre : l'heure en option (clic droit > Chiffres affichés), pratique en plein écran. Et elle ne dépasse plus du bord de l'écran quand la durée de partie s'affiche.",
-  "sha256": "9ecc4e3fe9ba64c43a195d7685dcc4dbca1a83e9fdc9c765dca6e592ed264eab"
+  "version": "3.6.0",
+  "plugin": "1.4.9",
+  "notes": "Santé du PC > Écran : vérifie que ton écran est bien à 165 Hz, test des pixels morts, et luminosité Jour / Soir / Nuit. Stream Deck : nouvelle touche « Luminosité » (réinstalle le plugin dans Réglages > Stream Deck). À faire : te prévient quand le PC n'a pas redémarré depuis 7 jours.",
+  "sha256": "122234471d7895c9d0a4c3eda2810a75a9346daba0df4599e9045c4c4f5075a5"
 }
