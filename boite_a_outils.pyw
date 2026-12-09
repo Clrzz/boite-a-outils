@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.7.0"
+VERSION = "3.7.1"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -2142,6 +2142,10 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.7.1", "Recherche en plein écran, export e-Atal", [
+        "La recherche (Ctrl+K) marche aussi quand la boîte est en plein écran",
+        "Habillement > Historique : « Ouvrir un fichier… » lit maintenant l'export Excel d'e-Atal (.xls)",
+    ]),
     ("3.7.0", "Habillement de la caserne", [
         "Clique sur « Crz Toolbox ▾ » en haut à gauche pour passer à « Crz Habillement » : Accueil, Articles, Commandes, Récap",
         "Dotation par taille et renouvellement tous les X mois (tes surpantalons de feu sont déjà saisis), commandes et réceptions même partielles, tout est modifiable",
@@ -2504,7 +2508,7 @@ class BoiteAOutils:
         self.non_lues += 1
         self.dessiner_cloche()
         try:
-            devant = self.racine.state() == "normal" and self.racine.focus_displayof() is not None
+            devant = self.racine.state() in ("normal", "zoomed") and self.racine.focus_displayof() is not None
         except tk.TclError:
             devant = False
         if devant:
@@ -2592,7 +2596,7 @@ class BoiteAOutils:
             self.fermer_flottants()
             return
         self.fermer_flottants()
-        if self.racine.state() != "normal":
+        if self.racine.state() not in ("normal", "zoomed"):   # « zoomed » = fenêtre en plein écran (agrandie)
             return
         panneau = tk.Frame(self.racine, bg=CARTE, highlightthickness=1, highlightbackground=BORD, padx=12, pady=12)
         panneau.place(relx=0.5, y=64, anchor="n", width=540)
@@ -3049,7 +3053,7 @@ class BoiteAOutils:
             return
         REGLAGES["version_vue"] = NOUVEAUTES[0][0]
         enregistrer_reglages()
-        if self.racine.state() == "normal":
+        if self.racine.state() in ("normal", "zoomed"):
             self.quoi_de_neuf()
         else:   # lancée cachée : on le montrera quand tu ouvriras la fenêtre
             self.nouveautes_en_attente = True
@@ -7140,31 +7144,78 @@ def hab_lire_eatal(texte):
     return demandes
 
 
-def hab_texte_fichier(chemin):
-    """Le texte d'un fichier exporté d'e-Atal : Excel (.xlsx), page web enregistrée ou .xls « HTML », CSV ou texte."""
+def hab_lignes_xlsx(brut):
+    balise = lambda nom: rf"(?:\w+:)?{nom}"
+    texte_de = lambda bloc: "".join(re.findall(rf"<{balise('t')}(?:\s[^>]*)?>(.*?)</{balise('t')}>", bloc, re.S))
+    lignes = []
+    with zipfile.ZipFile(io.BytesIO(brut)) as z:
+        noms = z.namelist()
+        bas = {n.lower(): n for n in noms}
+        partages = []
+        chemin_partages = bas.get("xl/sharedstrings.xml")
+        if chemin_partages is None:   # le nom exact est dans les liens du classeur
+            for n in noms:
+                if n.lower().endswith("workbook.xml.rels"):
+                    lien = next((r for r in re.findall(r"<(?:\w+:)?Relationship\b[^>]*>", z.read(n).decode("utf-8", "replace"))
+                                 if "sharedstrings" in r.lower()), "")
+                    m = re.search(r'Target="([^"]+)"', lien)
+                    if m:
+                        cible = m.group(1).lstrip("/")
+                        chemin_partages = bas.get(cible.lower()) or bas.get(("xl/" + cible).lower())
+        if chemin_partages:
+            xml = z.read(chemin_partages).decode("utf-8", "replace")
+            partages = [texte_de(si) for si in re.findall(rf"<{balise('si')}(?:\s[^>]*)?>(.*?)</{balise('si')}>", xml, re.S)]
+        feuilles = sorted((n for n in noms if re.match(r"xl/worksheets/[^/]+\.xml$", n, re.I)),
+                          key=lambda n: int(re.sub(r"\D", "", n) or 0))
+        for nom in feuilles:
+            xml = z.read(nom).decode("utf-8", "replace")
+            for rangee in re.findall(rf"<{balise('row')}(?:\s[^>]*)?>(.*?)</{balise('row')}>", xml, re.S):
+                cases = {}
+                for attrs, contenu in re.findall(rf"<{balise('c')}(\s[^>]*?)(?:/>|>(.*?)</{balise('c')}>)", rangee, re.S):
+                    ref = re.search(r'\br="([A-Z]+)', attrs)
+                    x = len(cases) if not ref else sum((ord(ch) - 64) * 26 ** k for k, ch in enumerate(reversed(ref.group(1)))) - 1
+                    v = re.search(rf"<{balise('v')}>(.*?)</{balise('v')}>", contenu or "", re.S)
+                    genre = re.search(r'\bt="(\w+)"', attrs)
+                    genre = genre.group(1) if genre else ""
+                    if genre == "s" and v:
+                        i = int(v.group(1))
+                        valeur = partages[i] if i < len(partages) else ""
+                    elif genre == "inlineStr":
+                        valeur = texte_de(contenu or "")
+                    else:
+                        valeur = v.group(1) if v else ""
+                    cases[x] = html.unescape(valeur)
+                lignes.append([cases.get(x, "") for x in range(max(cases) + 1)] if cases else [])
+    return lignes
+
+
+def hab_lignes_fichier(chemin):
+    """Les lignes (listes de cases) d'un fichier exporté d'e-Atal : Excel (.xls ou .xlsx), page web, CSV ou texte."""
     brut = Path(chemin).read_bytes()
-    if brut[:2] == b"PK":   # .xlsx
-        with zipfile.ZipFile(io.BytesIO(brut)) as z:
-            partages = []
-            if "xl/sharedStrings.xml" in z.namelist():
-                partages = ["".join(t) for t in (re.findall(r"<t[^>]*>(.*?)</t>", si, re.S)
-                                                for si in re.findall(r"<si>(.*?)</si>", z.read("xl/sharedStrings.xml").decode("utf-8"), re.S))]
-            lignes = []
-            for nom in sorted(n for n in z.namelist() if n.startswith("xl/worksheets/sheet")):
-                for rangee in re.findall(r"<row[^>]*>(.*?)</row>", z.read(nom).decode("utf-8"), re.S):
-                    cellules = []
-                    for attrs, contenu in re.findall(r"<c([^>]*)>(.*?)</c>", rangee, re.S):
-                        v = re.search(r"<v>(.*?)</v>", contenu, re.S)
-                        if 't="s"' in attrs and v:
-                            cellules.append(partages[int(v.group(1))])
-                        elif v:
-                            cellules.append(v.group(1))
-                        else:
-                            cellules.append("".join(re.findall(r"<t[^>]*>(.*?)</t>", contenu, re.S)))
-                    lignes.append("\t".join(cellules))
-            return html.unescape("\n".join(lignes))
-    if brut[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
-        raise ValueError("ancien format Excel (.xls)")
+    if brut[:2] == b"PK":   # .xlsx (Excel, ou un export fait par un autre logiciel : balises avec préfixe « x: » possibles)
+        return hab_lignes_xlsx(brut)
+    if brut[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":   # ancien Excel (.xls) : lu avec xlrd, installé au 1er usage
+        try:
+            import xlrd
+        except ImportError:
+            if not installer_paquets("xlrd"):
+                raise RuntimeError("installation de xlrd ratée. Dans PowerShell : python -m pip install xlrd")
+            import xlrd
+        classeur = xlrd.open_workbook(file_contents=brut)
+        lignes = []
+        for feuille in classeur.sheets():
+            for y in range(feuille.nrows):
+                cases = []
+                for case in feuille.row(y):
+                    if case.ctype == xlrd.XL_CELL_DATE:
+                        a, mo, j, h, mi, _ = xlrd.xldate_as_tuple(case.value, classeur.datemode)
+                        cases.append(f"{j:02d}/{mo:02d}/{a}" + (f" {h:02d}:{mi:02d}" if h or mi else ""))
+                    elif case.ctype == xlrd.XL_CELL_NUMBER:
+                        cases.append(str(int(case.value)) if float(case.value).is_integer() else str(case.value))
+                    else:
+                        cases.append(str(case.value))
+                lignes.append(cases)
+        return lignes
     for codage in ("utf-8-sig", "cp1252", "latin-1"):
         try:
             texte = brut.decode(codage)
@@ -7172,11 +7223,101 @@ def hab_texte_fichier(chemin):
         except UnicodeDecodeError:
             continue
     if re.search(r"<t[dr][\s>]", texte, re.I):   # page web ou .xls qui est en fait du HTML
-        texte = re.sub(r"(?is)<(script|style).*?</\1>", " ", texte)
-        texte = re.sub(r"(?i)</t[dh]>", "\t", texte)
-        texte = re.sub(r"(?i)<br\s*/?>|</tr>|</p>|</div>", "\n", texte)
-        texte = html.unescape(re.sub(r"<[^>]+>", " ", texte))
-    return texte.replace(";", "\t")
+        lignes = []
+        for rangee in re.findall(r"(?is)<tr[^>]*>(.*?)</tr>", re.sub(r"(?is)<(script|style).*?</\1>", " ", texte)):
+            cases = re.findall(r"(?is)<t[dh][^>]*>(.*?)</t[dh]>", rangee)
+            lignes.append([" ".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?i)<br\s*/?>", "\n", c))).split("\n")).strip() for c in cases])
+        return lignes
+    sep = ";" if texte.count(";") > texte.count("\t") else "\t"
+    return [list(l) for l in csv.reader(io.StringIO(texte), delimiter=sep)]
+
+
+def hab_texte_fichier(chemin):
+    return "\n".join("\t".join(l) for l in hab_lignes_fichier(chemin))
+
+
+def hab_etat_de(texte):
+    bas = hab_sans_accents(texte)
+    return next((nom for cle, nom in HAB_ETATS if cle in bas), "")
+
+
+def hab_livraison_de(texte):
+    bas = hab_sans_accents(texte)
+    if "totalement" in bas or bas.strip() in ("livree", "livre"):
+        return "Livrée"
+    if "partiel" in bas:
+        return "Partielle"
+    if "refus" in bas:
+        return "Refusée"
+    if "non livree" in bas or "attente" in bas or "a livrer" in bas:
+        return "En attente"
+    return ""
+
+
+def hab_lire_tableau(lignes):
+    """Un export en colonnes (une demande par ligne) : on trouve les colonnes d'après la ligne de titres.
+    Renvoie [] si ce n'est pas un tableau de ce genre (le texte copié de la page passe alors par hab_lire_eatal)."""
+    titres, debut = None, 0
+    for y, l in enumerate(lignes[:30]):
+        bas = [hab_sans_accents(c) for c in l]
+        if sum(1 for c in bas if any(m in c for m in ("objet", "etat", "livraison", "nature", "beneficiaire", "description",
+                                                     "demande le", "e-atal", "demandeur"))) >= 3:
+            titres, debut = bas, y + 1
+            break
+    if titres is None:
+        return []
+
+    def colonne(*mots, sauf=()):
+        return next((x for x, c in enumerate(titres) if any(m in c for m in mots) and not any(m in c for m in sauf)), None)
+    col = {"objet": colonne("objet"), "nature": colonne("nature"), "agent": colonne("beneficiaire", "agent", "demandeur"),
+           "description": colonne("description", sauf=("objet",)), "etat": colonne("etat", sauf=("livraison",)),
+           "livraison": colonne("livraison", sauf=("lieu", "adresse", "date")),
+           "saisie": colonne("saisie", "creation", "date de la demande", "date demande", "demande le"), "modif": colonne("modif"),
+           "lieu": colonne("lieu", "centre", "caserne")}
+    if col["saisie"] is None:
+        col["saisie"] = colonne("date", sauf=("modif", "livraison"))
+    demandes, vus = [], set()
+    for l in lignes[debut:]:
+        tout = " ".join(l)
+        m = re.search(r"\bDIH\d{6,}", tout)
+        if not m or m.group(0) in vus:
+            continue
+        vus.add(m.group(0))
+        case = lambda k: " ".join(l[col[k]].split()) if col[k] is not None and col[k] < len(l) else ""
+        atal = re.search(r"\bDF\d{6,}", tout)
+        d = {"num": m.group(0), "atal": atal.group(0) if atal else "", "saisie": "", "heure": "", "nature": case("nature"),
+             "objet": case("objet"), "agent": case("agent"), "description": case("description"),
+             "etat": hab_etat_de(case("etat")), "livraison": hab_livraison_de(case("livraison") or case("etat")), "modif": ""}
+        for cle in ("saisie", "modif"):
+            date = re.search(r"(\d{2}/\d{2}/\d{4})(?:\s+(\d{1,2}:\d{2}))?", case(cle))
+            if date:
+                d[cle] = hab_iso(date.group(1))
+                if cle == "saisie":
+                    d["heure"] = date.group(2) or ""
+        if not d["saisie"]:
+            date = re.search(r"(\d{2}/\d{2}/\d{4})", tout)
+            d["saisie"] = hab_iso(date.group(1)) if date else ""
+        if not d["etat"]:
+            d["etat"] = hab_etat_de(tout)
+        if d["agent"]:   # « Acigne SPV HOMME REDON Clement » -> « REDON Clement » (on enlève le centre et le grade)
+            mots = [w for w in d["agent"].split() if hab_sans_accents(w) not in HAB_GRADES]
+            centres = {"acigne", hab_sans_accents(case("lieu"))} - {""}
+            if mots and hab_sans_accents(mots[0]) in centres:
+                mots = mots[1:]
+            d["agent"] = " ".join(mots)
+        demandes.append(d)
+    return demandes
+
+
+def hab_lire_fichier(chemin):
+    lignes = hab_lignes_fichier(chemin)
+    tableau = hab_lire_tableau(lignes)
+    texte = hab_lire_eatal("\n".join("\t".join(l) for l in lignes))
+    # un vrai tableau à colonnes (l'export « Editions » d'e-Atal) passe avant le texte de la page enregistrée
+    complets = sum(1 for d in tableau if d["etat"] and d["saisie"])
+    if tableau and len(tableau) >= 0.8 * len(texte) and complets >= 0.8 * len(tableau):
+        return tableau
+    return texte
 
 
 def hab_fusionner_demandes(anciennes, nouvelles):
@@ -7671,13 +7812,13 @@ def hab_page_historique(self, cadre):
     self.hab_champ_cherche.pack(side="right", padx=8, ipady=3)
     self.hab_champ_cherche.bind("<KeyRelease>", lambda e: (setattr(self, "hab_cherche", self.hab_champ_cherche.get().strip()), self.hab_maj_historique()))
     libelle(haut, "Chercher", 9, GRIS).pack(side="right")
-    libelle(cadre, "Sur e-Atal, ouvre e-HOM > Suivi de mes demandes, fais Ctrl+A puis Ctrl+C, et colle dans « Importer ». "
-                   "Réimporter met à jour l'état et la livraison. Double-clic sur une ligne pour la modifier.",
+    libelle(cadre, "Sur e-Atal (e-HOM > Suivi de mes demandes) : exporte la liste en Excel avec « Editions », puis « Importer d'e-Atal » > "
+                   "« Ouvrir un fichier… ». Le copier-coller de la page marche aussi. Réimporter met à jour l'état. Double-clic pour modifier.",
             9, GRIS, largeur=860).pack(fill="x", pady=(8, 6))
     liste = tk.Frame(cadre, bg=CARTE)
     liste.pack(fill="both", expand=True)
-    colonnes = (("num", "N° e-Atal", 100, "w"), ("saisie", "Saisie le", 80, "w"), ("objet", "Objet", 125, "w"),
-                ("agent", "Agent", 130, "w"), ("desc", "Description", 180, "w"), ("etat", "État", 110, "w"), ("livr", "Livraison", 80, "w"))
+    colonnes = (("num", "N° e-Atal", 100, "w"), ("saisie", "Saisie le", 80, "w"), ("objet", "Objet", 165, "w"),
+                ("agent", "Agent", 130, "w"), ("desc", "Description", 140, "w"), ("etat", "État", 110, "w"), ("livr", "Livraison", 80, "w"))
     t = self.hab_table_hist = ttk.Treeview(liste, columns=[c[0] for c in colonnes], show="headings", height=14, selectmode="browse")
     for cle, titre, larg, ancre in colonnes:
         t.heading(cle, text=titre, anchor=ancre)
@@ -7735,8 +7876,8 @@ def hab_maj_historique(self):
 
 @methode
 def hab_form_import(self):
-    f, corps, boutons = self.hab_fenetre("Importer d'e-Atal", "Sur e-Atal : e-HOM > Suivi de mes demandes. Ctrl+A, Ctrl+C, puis colle ici (Ctrl+V). "
-                                                         "Fais-le pour chaque page de la liste, ou ouvre un fichier exporté.")
+    f, corps, boutons = self.hab_fenetre("Importer d'e-Atal", "Le plus simple : sur e-Atal (e-HOM > Suivi de mes demandes), exporte en Excel avec « Editions », puis « Ouvrir un fichier… ». "
+                                                         "Sinon : Ctrl+A, Ctrl+C sur la page, et colle ici (Ctrl+V). Fais-le pour chaque page de la liste.")
     zone = tk.Text(corps, width=70, height=12, bg=CHAMP, fg=TEXTE, insertbackground=TEXTE, relief="flat", font=police(9),
                    highlightthickness=1, highlightbackground=BORD, highlightcolor=ACCENT, wrap="word")
     zone.pack(fill="both", expand=True)
@@ -7746,23 +7887,29 @@ def hab_form_import(self):
 
     def ouvrir():
         chemin = filedialog.askopenfilename(parent=f, title="Fichier exporté d'e-Atal",
-                                            filetypes=[("Excel, page web ou texte", "*.xlsx *.xls *.htm *.html *.csv *.txt"), ("Tous les fichiers", "*.*")])
+                                            filetypes=[("Excel, page web ou texte", "*.xls *.xlsx *.htm *.html *.csv *.txt"), ("Tous les fichiers", "*.*")])
         if not chemin:
             return
+        info.config(text="Lecture du fichier…", fg=GRIS)
+        f.update_idletasks()
         try:
-            texte = hab_texte_fichier(chemin)
+            trouvees = hab_lire_fichier(chemin)
         except Exception as e:
             journal(f"Habillement : import e-Atal impossible ({e})")
-            return messagebox.showwarning("Importer", "Ce fichier ne se lit pas (ancien format .xls ?). Utilise le copier-coller, "
-                                                       "ou enregistre-le en .xlsx depuis Excel.", parent=f)
-        zone.delete("1.0", "end")
-        zone.insert("1.0", texte)
-        info.config(text=f"{hab_pluriel(len(hab_lire_eatal(texte)), 'demande')} trouvée(s) dans le fichier", fg=CYAN)
+            info.config(text="")
+            return messagebox.showwarning("Importer", "Ce fichier ne se lit pas.\nUtilise le copier-coller depuis la page e-Atal (Ctrl+A, Ctrl+C).", parent=f)
+        if not trouvees:
+            info.config(text="")
+            return messagebox.showwarning("Importer", "Aucune demande trouvée dans ce fichier (il faut les n° e-Atal qui commencent par DIH).", parent=f)
+        importer(trouvees)
 
     def valider():
         trouvees = hab_lire_eatal(zone.get("1.0", "end"))
         if not trouvees:
             return messagebox.showwarning("Importer", "Aucune demande trouvée (il faut les n° e-Atal qui commencent par DIH).", parent=f)
+        importer(trouvees)
+
+    def importer(trouvees):
         self.hab["demandes"], ajout, maj = hab_fusionner_demandes(self.hab.get("demandes", []), trouvees)
         self.hab["import_eatal"] = hab_aujourdhui()
         f.destroy()
