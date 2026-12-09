@@ -1,6 +1,6 @@
 {
-  "version": "3.7.2",
+  "version": "3.8.0",
   "plugin": "1.4.9",
-  "notes": "Nouveau bouton « Mettre à jour » en bas du menu de gauche : un clic, la boîte cherche et installe la dernière version. Aussi dans le clic droit sur l'icône près de l'horloge.",
-  "sha256": "e2c7faa7d74d4dd00053fa247893a26afc095142ce324ddda4a1fb6bffd39ede"
+  "notes": "Habillement > Agents : tes 28 agents d'e-Atal, leurs articles et leurs tailles, et un catalogue des articles de la dotation SPV avec leurs tailles. Tu peux ajouter ou retirer agents, articles et tailles, et tout part dans l'export Excel.",
+  "sha256": "c509f602d92410e99c8a621da9c0dc64321bc8e1c0463aafaf23d75360707b21"
 }
