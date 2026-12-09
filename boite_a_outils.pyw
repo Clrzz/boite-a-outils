@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.6.0"
+VERSION = "3.7.0"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -2142,6 +2142,11 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.7.0", "Habillement de la caserne", [
+        "Clique sur « Crz Toolbox ▾ » en haut à gauche pour passer à « Crz Habillement » : Accueil, Articles, Commandes, Récap",
+        "Dotation par taille et renouvellement tous les X mois (tes surpantalons de feu sont déjà saisis), commandes et réceptions même partielles, tout est modifiable",
+        "Export Excel complet (récap, articles, commandes, réceptions), et les échéances proches s'affichent aussi dans le « À faire » de la Toolbox",
+    ]),
     ("3.6.0", "Écran, luminosité et redémarrage", [
         "Santé du PC > Écran : vérifie que ton écran tourne à sa fréquence max (165 Hz et pas 60), et test des pixels morts",
         "Luminosité de l'écran : Jour, Soir, Nuit, dans Santé du PC > Écran et sur la nouvelle touche Stream Deck « Luminosité » (plugin 1.4.9, à réinstaller dans Réglages > Stream Deck)",
@@ -2563,7 +2568,8 @@ class BoiteAOutils:
         for _, nom, *_ in getattr(self, "nav_hab", None).pages if getattr(self, "nav_hab", None) else []:
             liste.append((f"Ouvrir : Habillement › {nom}", lambda n=nom: self.aller_hab(n)))
         liste += [("Action : Habillement, nouvelle commande", lambda: (self.aller_hab("Commandes"), self.hab_form_commande())),
-                  ("Action : Habillement, exporter le récap pour Excel", lambda: (self.aller_hab("Récap"), self.hab_exporter()))]
+                  ("Action : Habillement, tout exporter pour Excel", lambda: (self.aller_hab("Récap"), self.hab_exporter())),
+                  ("Action : Habillement, importer d'e-Atal", lambda: (self.aller_hab("Historique"), self.hab_form_import()))]
         liste += [
             ("Action : couper ou réactiver le micro", self.basculer_micro),
             ("Action : mode jeu (profil Jeu)", self.mode_jeu),
@@ -6793,6 +6799,10 @@ import calendar
 import csv
 import io
 import random
+import html
+import unicodedata
+import zipfile
+from xml.sax.saxutils import escape as hab_xml
 import datetime as dt
 
 FICHIER_HABILLEMENT = DOSSIER_APPLI / "habillement.json"
@@ -6901,7 +6911,7 @@ def hab_global(articles, commandes, aujourdhui=None):
             "prochain": restants[0] if restants else None}
 
 
-def hab_a_faire(g):
+def hab_a_faire(g, demandes=()):
     """[(niveau, texte, bouton, action)] : échéances dépassées ou proches, pièces à commander, livraisons attendues.
     action = ("articles",) / ("reste", id_article) / ("commandes",)"""
     points = []
@@ -6916,6 +6926,9 @@ def hab_a_faire(g):
             points.append(("info", f"{a['nom']} : {hab_pluriel(s['acmd'], 'pièce')} à commander", "Commander", ("reste", a["id"])))
     if g["att"]:
         points.append(("info", f"{hab_pluriel(g['att'], 'pièce')} en attente de livraison", "Voir", ("commandes",)))
+    en_cours = sum(1 for d in demandes if hab_demande_en_cours(d))
+    if en_cours:
+        points.append(("info", f"{hab_pluriel(en_cours, 'demande')} e-Atal pas encore livrée{'s' if en_cours > 1 else ''}", "Voir", ("historique",)))
     return points
 
 
@@ -6942,6 +6955,255 @@ def hab_csv(articles, commandes, aujourdhui=None):
     return "﻿" + sortie.getvalue()
 
 
+def hab_feuilles(articles, commandes, aujourdhui=None, demandes=()):
+    """Tout l'habillement en 4 feuilles : [(nom, lignes)], la 1re ligne de chaque feuille = les titres."""
+    noms = {a["id"]: a["nom"] for a in articles}
+    articles_l = [["Article", "Renouvellement (mois)", "Début du cycle", "Échéance", "État", "Taille", "Dotation"]]
+    for a in articles:
+        st = hab_stats(a, commandes, aujourdhui)
+        for t in a.get("tailles", []):
+            articles_l.append([a["nom"], int(a["periodeMois"]), hab_fr(a["debutCycle"]), hab_fr(st["ech"]), st["etat"], t["taille"], int(t["qte"])])
+    cmd_l = [["Date", "Article", "Taille", "Quantité", "N° de bon", "Reçu", "Reste", "État", "Notes"]]
+    rec_l = [["Date de réception", "Article", "Taille", "Quantité reçue", "N° de bon", "Commandé le"]]
+    for c in sorted(commandes, key=lambda c: c.get("date", "")):
+        q, r = int(c.get("qte", 0)), hab_recu(c)
+        cmd_l.append([hab_fr(c.get("date")), noms.get(c.get("articleId"), "Article supprimé"), c.get("taille", ""), q,
+                      c.get("bon", ""), r, max(q - r, 0), "Reçue" if r >= q else ("Partielle" if r else "En attente"), c.get("notes", "")])
+        for x in c.get("receptions", []):
+            rec_l.append([hab_fr(x.get("date")), noms.get(c.get("articleId"), "Article supprimé"), c.get("taille", ""),
+                          int(x.get("qte", 0)), c.get("bon", ""), hab_fr(c.get("date"))])
+    recap = [["Article", "Taille", "Dotation", "Commandé (cycle)", "Reçu (cycle)", "Reste", "Échéance"],
+             *hab_lignes_recap(articles, commandes, aujourdhui)]
+    hist = [["N° e-Atal", "N° Atal", "Saisie le", "Nature", "Objet", "Agent", "Description", "État", "Livraison", "Dernière modif."]]
+    for d in sorted(demandes, key=lambda d: (d.get("saisie", ""), d.get("num", "")), reverse=True):
+        hist.append([d.get("num", ""), d.get("atal", ""), hab_fr(d.get("saisie")), d.get("nature", ""), d.get("objet", ""),
+                     d.get("agent", ""), d.get("description", ""), d.get("etat", ""), d.get("livraison", ""), hab_fr(d.get("modif"))])
+    return [("Récap", recap), ("Articles", articles_l), ("Commandes", cmd_l), ("Réceptions", rec_l), ("Historique e-Atal", hist)]
+
+
+def hab_xlsx(feuilles):
+    """Un vrai fichier Excel (.xlsx), sans librairie : quelques fichiers XML dans un zip. Titres en gras, colonnes élargies."""
+    def colonne(i):
+        nom = ""
+        i += 1
+        while i:
+            i, r = divmod(i - 1, 26)
+            nom = chr(65 + r) + nom
+        return nom
+
+    def feuille(lignes):
+        larg = {}
+        rangs = []
+        for y, ligne in enumerate(lignes, 1):
+            cellules = []
+            for x, v in enumerate(ligne):
+                if v is None or v == "":
+                    continue
+                ref = f"{colonne(x)}{y}"
+                style = ' s="1"' if y == 1 else ""
+                larg[x] = max(larg.get(x, 8), min(len(str(v)) + 2, 60))
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    cellules.append(f'<c r="{ref}"{style}><v>{v}</v></c>')
+                else:
+                    cellules.append(f'<c r="{ref}" t="inlineStr"{style}><is><t xml:space="preserve">{hab_xml(str(v))}</t></is></c>')
+            rangs.append(f'<row r="{y}">{"".join(cellules)}</row>')
+        cols = "".join(f'<col min="{x + 1}" max="{x + 1}" width="{w}" customWidth="1"/>' for x, w in sorted(larg.items()))
+        gel = '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+        return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                f'{gel}{"<cols>" + cols + "</cols>" if cols else ""}<sheetData>{"".join(rangs)}</sheetData></worksheet>')
+
+    ns = 'xmlns="http://schemas.openxmlformats.org/package/2006/relationships"'
+    sortie = io.BytesIO()
+    with zipfile.ZipFile(sortie, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                   '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                   '<Default Extension="xml" ContentType="application/xml"/>'
+                   '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+                   '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+                   + "".join(f'<Override PartName="/xl/worksheets/sheet{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                             for i in range(1, len(feuilles) + 1)) + "</Types>")
+        z.writestr("_rels/.rels", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships {ns}>'
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')
+        z.writestr("xl/workbook.xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                   'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
+                   + "".join(f'<sheet name="{hab_xml(nom)}" sheetId="{i}" r:id="rId{i}"/>' for i, (nom, _) in enumerate(feuilles, 1))
+                   + "</sheets></workbook>")
+        z.writestr("xl/_rels/workbook.xml.rels", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships {ns}>'
+                   + "".join(f'<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{i}.xml"/>'
+                             for i in range(1, len(feuilles) + 1))
+                   + f'<Relationship Id="rId{len(feuilles) + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>')
+        z.writestr("xl/styles.xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                   '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+                   '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+                   '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+                   '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+                   '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+                   '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
+                   '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>')
+        for i, (_, lignes) in enumerate(feuilles, 1):
+            z.writestr(f"xl/worksheets/sheet{i}.xml", feuille(lignes))
+    return sortie.getvalue()
+
+
+# ---------- e-Atal (le portail du SDIS : e-HOM > Suivi de mes demandes) ----------
+# La boîte ne se connecte pas à e-Atal : tu copies la page (Ctrl+A, Ctrl+C) ou tu ouvres un fichier exporté,
+# et on y retrouve chaque demande par son n° e-Atal (DIH...). Réimporter met à jour l'état et la livraison.
+
+HAB_GRADES = {"service", "dotation", "agent", "spv", "spp", "pats", "sssm", "jsp", "homme", "femme"}
+HAB_ETATS = (("prise en compte", "Prise en compte"), ("cloturee", "Clôturée"), ("en cours", "En cours"), ("annulee", "Annulée"),
+             ("refusee", "Refusée"), ("transmise", "Transmise"), ("validee", "Validée"), ("a valider", "À valider"))
+
+
+def hab_sans_accents(texte):
+    """Même longueur que le texte d'origine (un caractère pour un caractère), en minuscules et sans accents."""
+    return "".join(unicodedata.normalize("NFD", ch)[0] for ch in texte).lower()
+
+
+def hab_iso(jjmmaaaa):
+    j, m, a = jjmmaaaa.split("/")
+    return f"{a}-{m}-{j}"
+
+
+def hab_lire_eatal(texte):
+    """Retrouve les demandes dans le texte copié depuis e-Atal (ou lu dans un fichier exporté). Une demande commence à son n° DIH."""
+    texte = texte.replace("\xa0", " ").replace("\r", "")
+    debuts = [m.start() for m in re.finditer(r"\bDIH\d{6,}", texte)]
+    demandes, vus = [], set()
+    for i, debut in enumerate(debuts):
+        seg = texte[debut: debuts[i + 1] if i + 1 < len(debuts) else len(texte)]
+        bas = hab_sans_accents(seg)
+        num = re.match(r"DIH\d+", seg).group(0)
+        if num in vus:
+            continue
+        vus.add(num)
+        d = {"num": num, "atal": "", "saisie": "", "heure": "", "nature": "", "objet": "", "agent": "", "description": "",
+             "etat": "", "livraison": "", "modif": ""}
+        m = re.search(r"\bDF\d{6,}", seg)
+        if m:
+            d["atal"] = m.group(0)
+        m_nat = re.search(r"habillement(\s+hors\s+dotation)?", bas)
+        if m_nat:
+            d["nature"] = "Habillement hors dotation" if m_nat.group(1) else "Habillement"
+        # État et livraison : de préférence dans la case juste avant la nature
+        zone = bas[(m.end() if m else 0): (m_nat.start() if m_nat and m_nat.start() > (m.end() if m else 0) else len(bas))]
+        for cherche in (zone, bas):
+            etat = next((nom for cle, nom in HAB_ETATS if cle in cherche), "")
+            if etat:
+                d["etat"] = etat
+                break
+        for cherche in (zone, bas):
+            if "livree totalement" in cherche or "livre totalement" in cherche:
+                d["livraison"] = "Livrée"
+            elif "partiel" in cherche:
+                d["livraison"] = "Partielle"
+            elif "refusee" in cherche and cherche is zone:
+                d["livraison"] = "Refusée"
+            elif "non livree" in cherche or "en attente" in cherche:
+                d["livraison"] = "En attente"
+            if d["livraison"]:
+                break
+        m_saisie = re.search(r"saisie\s+(\d{2}/\d{2}/\d{4})(?:\s+(\d{1,2}:\d{2}))?", bas) or re.search(r"(\d{2}/\d{2}/\d{4})(?:\s+(\d{1,2}:\d{2}))?", bas)
+        if m_saisie:
+            d["saisie"], d["heure"] = hab_iso(m_saisie.group(1)), m_saisie.group(2) or ""
+        dates = re.findall(r"(\d{2}/\d{2}/\d{4})", seg)
+        if dates:
+            d["modif"] = hab_iso(dates[-1])
+        # Objet : entre la date de saisie et « Service » (le bénéficiaire)
+        i_service = bas.find("service", m_saisie.end() if m_saisie else 0)
+        if m_saisie and i_service > 0:
+            d["objet"] = " ".join(seg[m_saisie.end():i_service].split())
+        # Bénéficiaire : « Service Dotation Agent / Acigne SPV HOMME / NOM Prénom », jusqu'aux réponses (« Le  Action »)
+        m_rep = re.search(r"\ble\s+action\b", bas[i_service:]) if i_service > 0 else None
+        centre = ""
+        if i_service > 0:
+            fin_benef = i_service + m_rep.start() if m_rep else len(seg)
+            mots = [w for w in seg[i_service:fin_benef].split() if hab_sans_accents(w) not in HAB_GRADES]
+            if mots:
+                centre, d["agent"] = mots[0], " ".join(mots[1:])
+        # Description : après le lieu de livraison (le centre), avant le contact (« Nom »)
+        if m_rep:
+            apres = i_service + m_rep.end()
+            i_nom = bas.find("nom", apres)
+            zone_desc = seg[apres: i_nom if i_nom > 0 else len(seg)]
+            zbas = hab_sans_accents(zone_desc)
+            i_lieu = zbas.rfind(hab_sans_accents(centre)) if centre else -1
+            if i_lieu >= 0:
+                d["description"] = " ".join(zone_desc[i_lieu + len(centre):].split()).lstrip("é ").strip()
+            else:
+                m_b = re.search(r"bonjour", zbas)
+                d["description"] = " ".join(zone_desc[m_b.start():].split()) if m_b else ""
+        demandes.append(d)
+    return demandes
+
+
+def hab_texte_fichier(chemin):
+    """Le texte d'un fichier exporté d'e-Atal : Excel (.xlsx), page web enregistrée ou .xls « HTML », CSV ou texte."""
+    brut = Path(chemin).read_bytes()
+    if brut[:2] == b"PK":   # .xlsx
+        with zipfile.ZipFile(io.BytesIO(brut)) as z:
+            partages = []
+            if "xl/sharedStrings.xml" in z.namelist():
+                partages = ["".join(t) for t in (re.findall(r"<t[^>]*>(.*?)</t>", si, re.S)
+                                                for si in re.findall(r"<si>(.*?)</si>", z.read("xl/sharedStrings.xml").decode("utf-8"), re.S))]
+            lignes = []
+            for nom in sorted(n for n in z.namelist() if n.startswith("xl/worksheets/sheet")):
+                for rangee in re.findall(r"<row[^>]*>(.*?)</row>", z.read(nom).decode("utf-8"), re.S):
+                    cellules = []
+                    for attrs, contenu in re.findall(r"<c([^>]*)>(.*?)</c>", rangee, re.S):
+                        v = re.search(r"<v>(.*?)</v>", contenu, re.S)
+                        if 't="s"' in attrs and v:
+                            cellules.append(partages[int(v.group(1))])
+                        elif v:
+                            cellules.append(v.group(1))
+                        else:
+                            cellules.append("".join(re.findall(r"<t[^>]*>(.*?)</t>", contenu, re.S)))
+                    lignes.append("\t".join(cellules))
+            return html.unescape("\n".join(lignes))
+    if brut[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        raise ValueError("ancien format Excel (.xls)")
+    for codage in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            texte = brut.decode(codage)
+            break
+        except UnicodeDecodeError:
+            continue
+    if re.search(r"<t[dr][\s>]", texte, re.I):   # page web ou .xls qui est en fait du HTML
+        texte = re.sub(r"(?is)<(script|style).*?</\1>", " ", texte)
+        texte = re.sub(r"(?i)</t[dh]>", "\t", texte)
+        texte = re.sub(r"(?i)<br\s*/?>|</tr>|</p>|</div>", "\n", texte)
+        texte = html.unescape(re.sub(r"<[^>]+>", " ", texte))
+    return texte.replace(";", "\t")
+
+
+def hab_fusionner_demandes(anciennes, nouvelles):
+    """Ajoute les nouvelles demandes et met à jour l'état et la livraison des autres (même n° e-Atal).
+    Ce que tu as corrigé à la main (objet, agent, description) est gardé. Renvoie (liste, nb ajoutées, nb mises à jour)."""
+    par_num = {d["num"]: dict(d) for d in anciennes}
+    ajout = maj = 0
+    for d in nouvelles:
+        if d["num"] in par_num:
+            avant = par_num[d["num"]]
+            apres = dict(avant)
+            for k, v in d.items():   # l'état et la livraison suivent e-Atal, le reste garde tes corrections
+                if v and (k in ("etat", "livraison", "modif", "atal") or not avant.get(k)):
+                    apres[k] = v
+            if apres != avant:
+                maj += 1
+            par_num[d["num"]] = apres
+        else:
+            par_num[d["num"]] = d
+            ajout += 1
+    return sorted(par_num.values(), key=lambda d: (d.get("saisie", ""), d.get("num", "")), reverse=True), ajout, maj
+
+
+def hab_demande_en_cours(d):
+    return d.get("livraison") in ("En attente", "Partielle", "") and d.get("etat") not in ("Clôturée", "Annulée", "Refusée")
+
+
 def hab_texte(articles, commandes, aujourdhui=None):
     blocs = []
     for a in articles:
@@ -6964,7 +7226,9 @@ def preparer_habillement(self, menu, zone, titre, sous_titre):
     if not isinstance(donnees, dict) or "articles" not in donnees:
         donnees = json.loads(json.dumps(HAB_DEPART))   # 1er lancement : ta dotation de départ
         ecrire_json(FICHIER_HABILLEMENT, donnees)
-    self.hab = {"articles": list(donnees.get("articles", [])), "commandes": list(donnees.get("commandes", []))}
+    self.hab = {"articles": list(donnees.get("articles", [])), "commandes": list(donnees.get("commandes", [])),
+                "demandes": list(donnees.get("demandes", []))}
+    self.hab_vue_hist, self.hab_cherche = "cours", ""
     self.hab_vue_cmd, self.hab_filtre = "attente", ""
     self.menu_hab = tk.Frame(menu, bg=MENU)   # caché tant qu'on reste dans la Toolbox
     nav = self.nav_hab = Navigation(self.menu_hab, zone, titre, sous_titre)
@@ -6978,6 +7242,7 @@ def preparer_habillement(self, menu, zone, titre, sous_titre):
     page("layout-dashboard", "Accueil", "L'habillement de la caserne en un coup d'œil, et ce qu'il y a à faire", self.hab_page_accueil, carte=False)
     page("shirt", "Articles", "Ta dotation par article et par taille, cycle par cycle", self.hab_page_articles, carte=False)
     page("truck", "Commandes", "Ce que tu as commandé, et ce qui est arrivé", self.hab_page_commandes)
+    page("clock", "Historique", "Tes demandes e-Atal passées et en cours, avec leur livraison", self.hab_page_historique)
     nav.groupe("Bilan")
     page("chart-column", "Récap", "Le bilan du cycle en cours, à exporter pour Excel ou copier", self.hab_page_recap)
     tk.Label(self.menu_hab, text=f"v{VERSION}", bg=MENU, fg=ETEINT, font=police(8), anchor="w").pack(
@@ -7039,7 +7304,7 @@ def hab_rafraichir(self):
     if self.mode != "habillement":
         return
     {"Accueil": self.hab_maj_accueil, "Articles": self.hab_maj_articles,
-     "Commandes": self.hab_maj_commandes, "Récap": self.hab_maj_recap}.get(self.nav_hab.actuelle, lambda: None)()
+     "Commandes": self.hab_maj_commandes, "Historique": self.hab_maj_historique, "Récap": self.hab_maj_recap}.get(self.nav_hab.actuelle, lambda: None)()
 
 
 @methode
@@ -7152,7 +7417,7 @@ def hab_maj_accueil(self):
     self.hab_infos["reception"].config(text=f"{g['att']} en attente", fg=ROSE if g["att"] else ETEINT)
 
     vider(self.hab_cadre_a_faire)
-    points = hab_a_faire(g)
+    points = hab_a_faire(g, self.hab.get("demandes", []))
     self.hab_compteur.config(text=hab_pluriel(len(points), "point") if points else "Rien", fg=ETEINT)
     if not points:
         libelle(self.hab_cadre_a_faire, "Rien à faire", 13, VERT).pack(fill="x", pady=(12, 4))
@@ -7161,6 +7426,7 @@ def hab_maj_accueil(self):
     for niveau, texte, bouton, (quoi, *arg) in points:
         action = {"articles": lambda: self.aller_hab("Articles"),
                   "commandes": lambda: self.hab_aller_commandes("attente"),
+                  "historique": lambda: self.hab_aller_historique("cours"),
                   "reste": lambda i=(arg[0] if arg else None): self.hab_form_reste(i)}[quoi]
         ligne_etat(self.hab_cadre_a_faire, niveau, texte, "", bouton, action)
 
@@ -7203,6 +7469,7 @@ def hab_page_articles(self, cadre):
     haut = tk.Frame(cadre, bg=FOND)
     haut.pack(fill="x", pady=(0, 10))
     Bouton(haut, "Ajouter un article", lambda: self.hab_form_article(), "principal", petit=True).pack(side="left")
+    Bouton(haut, "Exporter pour Excel", self.hab_exporter, petit=True).pack(side="right")
     self.hab_liste_articles = zone_defilante(cadre)
     self.hab_maj_articles()
 
@@ -7300,7 +7567,8 @@ def hab_page_commandes(self, cadre):
     self.hab_btn_recep = Bouton(bas, "Réceptionner", self.hab_receptionner, "principal", petit=True)
     self.hab_btn_recep.pack(side="left", padx=(0, 8))
     Bouton(bas, "Modifier", self.hab_modifier_commande, petit=True).pack(side="left", padx=(0, 8))
-    Bouton(bas, "Supprimer", self.hab_supprimer_commande, petit=True).pack(side="left")
+    Bouton(bas, "Supprimer", self.hab_supprimer_commande, petit=True).pack(side="left", padx=(0, 8))
+    Bouton(bas, "Exporter pour Excel", self.hab_exporter, petit=True).pack(side="left")
     self.hab_pied_cmd = libelle(bas, "", 9, ETEINT)
     self.hab_pied_cmd.pack(side="right")
     self.hab_maj_commandes()
@@ -7386,6 +7654,170 @@ def hab_supprimer_commande(self):
 
 # ---------- Récap ----------
 
+# ---------- Historique (e-Atal) ----------
+
+@methode
+def hab_page_historique(self, cadre):
+    haut = tk.Frame(cadre, bg=CARTE)
+    haut.pack(fill="x")
+    self.hab_btn_hist = {}
+    for cle in ("cours", "finies", "toutes"):
+        b = tk.Label(haut, text="", bg=CARTE, fg=GRIS, font=police(10), padx=12, pady=6, cursor="hand2")
+        b.pack(side="left", padx=(0, 4))
+        b.bind("<Button-1>", lambda e, k=cle: self.hab_aller_historique(k))
+        self.hab_btn_hist[cle] = b
+    Bouton(haut, "Importer d'e-Atal", self.hab_form_import, "principal", petit=True).pack(side="right")
+    self.hab_champ_cherche = champ(haut, 22)
+    self.hab_champ_cherche.pack(side="right", padx=8, ipady=3)
+    self.hab_champ_cherche.bind("<KeyRelease>", lambda e: (setattr(self, "hab_cherche", self.hab_champ_cherche.get().strip()), self.hab_maj_historique()))
+    libelle(haut, "Chercher", 9, GRIS).pack(side="right")
+    libelle(cadre, "Sur e-Atal, ouvre e-HOM > Suivi de mes demandes, fais Ctrl+A puis Ctrl+C, et colle dans « Importer ». "
+                   "Réimporter met à jour l'état et la livraison. Double-clic sur une ligne pour la modifier.",
+            9, GRIS, largeur=860).pack(fill="x", pady=(8, 6))
+    liste = tk.Frame(cadre, bg=CARTE)
+    liste.pack(fill="both", expand=True)
+    colonnes = (("num", "N° e-Atal", 100, "w"), ("saisie", "Saisie le", 80, "w"), ("objet", "Objet", 125, "w"),
+                ("agent", "Agent", 130, "w"), ("desc", "Description", 180, "w"), ("etat", "État", 110, "w"), ("livr", "Livraison", 80, "w"))
+    t = self.hab_table_hist = ttk.Treeview(liste, columns=[c[0] for c in colonnes], show="headings", height=14, selectmode="browse")
+    for cle, titre, larg, ancre in colonnes:
+        t.heading(cle, text=titre, anchor=ancre)
+        t.column(cle, width=larg, anchor=ancre, stretch=cle == "desc")
+    t.tag_configure("livree", foreground=VERT)
+    t.tag_configure("attente", foreground=ROSE)
+    t.tag_configure("refusee", foreground=ROUGE)
+    defile = ttk.Scrollbar(liste, orient="vertical", command=t.yview)
+    t.configure(yscrollcommand=defile.set)
+    defile.pack(side="right", fill="y")
+    t.pack(side="left", fill="both", expand=True)
+    t.bind("<Double-1>", lambda e: self.hab_modifier_demande())
+    bas = tk.Frame(cadre, bg=CARTE)
+    bas.pack(fill="x", pady=(10, 0))
+    Bouton(bas, "Modifier", self.hab_modifier_demande, petit=True).pack(side="left", padx=(0, 8))
+    Bouton(bas, "Supprimer", self.hab_supprimer_demande, petit=True).pack(side="left", padx=(0, 8))
+    Bouton(bas, "Exporter pour Excel", self.hab_exporter, petit=True).pack(side="left")
+    self.hab_pied_hist = libelle(bas, "", 9, ETEINT)
+    self.hab_pied_hist.pack(side="right")
+    self.hab_maj_historique()
+
+
+@methode
+def hab_aller_historique(self, vue):
+    self.hab_vue_hist = vue
+    if self.mode != "habillement" or self.nav_hab.actuelle != "Historique":
+        self.aller_hab("Historique")
+    else:
+        self.hab_maj_historique()
+
+
+@methode
+def hab_maj_historique(self):
+    demandes = self.hab.get("demandes", [])
+    en_cours = [d for d in demandes if hab_demande_en_cours(d)]
+    finies = [d for d in demandes if not hab_demande_en_cours(d)]
+    for cle, nom, n in (("cours", "En cours", len(en_cours)), ("finies", "Terminées", len(finies)), ("toutes", "Toutes", len(demandes))):
+        actif = cle == self.hab_vue_hist
+        self.hab_btn_hist[cle].config(text=f"{nom} · {n}", bg=SURFACE if actif else CARTE, fg=ACCENT if actif else GRIS)
+    lignes = {"cours": en_cours, "finies": finies, "toutes": demandes}[self.hab_vue_hist]
+    if self.hab_cherche:
+        cle = hab_sans_accents(self.hab_cherche)
+        lignes = [d for d in lignes if cle in hab_sans_accents(" ".join(str(v) for v in d.values()))]
+    t = self.hab_table_hist
+    t.delete(*t.get_children())
+    for d in lignes:
+        tag = {"Livrée": "livree", "Refusée": "refusee"}.get(d.get("livraison"), "attente" if hab_demande_en_cours(d) else "")
+        t.insert("", "end", iid=d["num"], tags=(tag,) if tag else (),
+                 values=(d["num"], hab_fr(d.get("saisie")), d.get("objet", ""), d.get("agent", ""), d.get("description", ""),
+                         d.get("etat", ""), d.get("livraison", "")))
+    livrees = sum(1 for d in demandes if d.get("livraison") == "Livrée")
+    self.hab_pied_hist.config(text=f"{hab_pluriel(len(demandes), 'demande')} · {livrees} livrée{'s' if livrees > 1 else ''} · "
+                                   f"{len(en_cours)} en cours" + (f" · import du {hab_fr(self.hab.get('import_eatal'))}" if self.hab.get("import_eatal") else ""))
+
+
+@methode
+def hab_form_import(self):
+    f, corps, boutons = self.hab_fenetre("Importer d'e-Atal", "Sur e-Atal : e-HOM > Suivi de mes demandes. Ctrl+A, Ctrl+C, puis colle ici (Ctrl+V). "
+                                                         "Fais-le pour chaque page de la liste, ou ouvre un fichier exporté.")
+    zone = tk.Text(corps, width=70, height=12, bg=CHAMP, fg=TEXTE, insertbackground=TEXTE, relief="flat", font=police(9),
+                   highlightthickness=1, highlightbackground=BORD, highlightcolor=ACCENT, wrap="word")
+    zone.pack(fill="both", expand=True)
+    zone.focus_set()
+    info = libelle(corps, "", 9, GRIS)
+    info.pack(fill="x", pady=(6, 0))
+
+    def ouvrir():
+        chemin = filedialog.askopenfilename(parent=f, title="Fichier exporté d'e-Atal",
+                                            filetypes=[("Excel, page web ou texte", "*.xlsx *.xls *.htm *.html *.csv *.txt"), ("Tous les fichiers", "*.*")])
+        if not chemin:
+            return
+        try:
+            texte = hab_texte_fichier(chemin)
+        except Exception as e:
+            journal(f"Habillement : import e-Atal impossible ({e})")
+            return messagebox.showwarning("Importer", "Ce fichier ne se lit pas (ancien format .xls ?). Utilise le copier-coller, "
+                                                       "ou enregistre-le en .xlsx depuis Excel.", parent=f)
+        zone.delete("1.0", "end")
+        zone.insert("1.0", texte)
+        info.config(text=f"{hab_pluriel(len(hab_lire_eatal(texte)), 'demande')} trouvée(s) dans le fichier", fg=CYAN)
+
+    def valider():
+        trouvees = hab_lire_eatal(zone.get("1.0", "end"))
+        if not trouvees:
+            return messagebox.showwarning("Importer", "Aucune demande trouvée (il faut les n° e-Atal qui commencent par DIH).", parent=f)
+        self.hab["demandes"], ajout, maj = hab_fusionner_demandes(self.hab.get("demandes", []), trouvees)
+        self.hab["import_eatal"] = hab_aujourdhui()
+        f.destroy()
+        self.hab_sauver()
+        self.toast(f"e-Atal : {ajout} nouvelle{'s' if ajout > 1 else ''}, {maj} mise{'s' if maj > 1 else ''} à jour")
+        self.hab_aller_historique("toutes" if ajout and not maj else self.hab_vue_hist)
+    Bouton(boutons, "Importer", valider, "principal").pack(side="right")
+    Bouton(boutons, "Annuler", f.destroy).pack(side="right", padx=8)
+    Bouton(boutons, "Ouvrir un fichier…", ouvrir, petit=True).pack(side="left")
+    self.hab_valider = valider
+    self.hab_import_ouvrir = ouvrir
+    return f, zone
+
+
+@methode
+def hab_demande_choisie(self):
+    choix = self.hab_table_hist.selection()
+    return next((d for d in self.hab.get("demandes", []) if choix and d["num"] == choix[0]), None)
+
+
+@methode
+def hab_modifier_demande(self, d=None):
+    d = d or self.hab_demande_choisie()
+    if d is None:
+        return self.toast("Choisis une demande dans la liste", "attention")
+    f, corps, boutons = self.hab_fenetre(f"Demande {d['num']}", f"N° Atal {d.get('atal') or '-'} · saisie le {hab_fr(d.get('saisie')) or '-'}")
+    objet = hab_champ(corps, "Objet", d.get("objet", ""), 24)
+    agent = hab_champ(corps, "Agent", d.get("agent", ""), 24, colonne=1)
+    etat = hab_champ(corps, "État", d.get("etat", ""), 24, ligne=1)
+    livr = hab_liste(corps, "Livraison", ["En attente", "Partielle", "Livrée", "Refusée"], d.get("livraison", "En attente"), 24, ligne=1, colonne=1)
+    desc = hab_champ(corps, "Description", d.get("description", ""), 52, ligne=2)
+    desc.grid(columnspan=2)
+
+    def valider():
+        d.update(objet=objet.get().strip(), agent=agent.get().strip(), etat=etat.get().strip(), livraison=livr.get(),
+                 description=desc.get().strip(), modif=hab_aujourdhui())
+        f.destroy()
+        self.hab_sauver()
+        self.toast("Demande modifiée")
+    Bouton(boutons, "Enregistrer", valider, "principal").pack(side="right")
+    Bouton(boutons, "Annuler", f.destroy).pack(side="right", padx=8)
+    self.hab_valider = valider
+    return f, objet, agent, etat, livr, desc
+
+
+@methode
+def hab_supprimer_demande(self):
+    d = self.hab_demande_choisie()
+    if d is None:
+        return self.toast("Choisis une demande dans la liste", "attention")
+    if messagebox.askyesno("Supprimer", f"Retirer la demande {d['num']} de l'historique ? (Elle reste sur e-Atal.)", parent=self.racine):
+        self.hab["demandes"] = [x for x in self.hab["demandes"] if x["num"] != d["num"]]
+        self.hab_sauver()
+
+
 @methode
 def hab_page_recap(self, cadre):
     libelle(cadre, "Cycle en cours, par article et par taille", 12, TEXTE, True).pack(fill="x")
@@ -7406,8 +7838,8 @@ def hab_page_recap(self, cadre):
     self.hab_table_recap.pack(side="left", fill="both", expand=True)
     bas = tk.Frame(cadre, bg=CARTE)
     bas.pack(fill="x", pady=(10, 0))
-    Bouton(bas, "⬇ Exporter pour Excel", self.hab_exporter, "principal", petit=True).pack(side="left", padx=(0, 8))
-    Bouton(bas, "📋 Copier le récap", self.hab_copier, petit=True).pack(side="left")
+    Bouton(bas, "Exporter pour Excel", self.hab_exporter, "principal", petit=True).pack(side="left", padx=(0, 8))
+    Bouton(bas, "Copier le récap", self.hab_copier, petit=True).pack(side="left")
     self.hab_pied_recap = libelle(bas, "", 9, ETEINT)
     self.hab_pied_recap.pack(side="right")
     self.hab_maj_recap()
@@ -7427,18 +7859,22 @@ def hab_maj_recap(self):
 def hab_exporter(self):
     dossier = Path.home() / "Documents"
     chemin = filedialog.asksaveasfilename(
-        parent=self.racine, title="Exporter le récap pour Excel", defaultextension=".csv",
+        parent=self.racine, title="Exporter l'habillement pour Excel", defaultextension=".xlsx",
         initialdir=str(dossier if dossier.exists() else Path.home()),
-        initialfile=f"habillement-recap-{hab_aujourdhui()}.csv", filetypes=[("Fichier Excel (CSV)", "*.csv")])
+        initialfile=f"habillement-{hab_aujourdhui()}.xlsx",
+        filetypes=[("Classeur Excel", "*.xlsx"), ("Fichier CSV (récap seul)", "*.csv")])
     if not chemin:
         return
     try:
-        Path(chemin).write_text(hab_csv(self.hab["articles"], self.hab["commandes"]), encoding="utf-8", newline="")
+        if chemin.lower().endswith(".csv"):
+            Path(chemin).write_text(hab_csv(self.hab["articles"], self.hab["commandes"]), encoding="utf-8", newline="")
+        else:
+            Path(chemin).write_bytes(hab_xlsx(hab_feuilles(self.hab["articles"], self.hab["commandes"], demandes=self.hab.get("demandes", []))))
     except OSError as e:
         messagebox.showerror("Export", f"Impossible d'écrire le fichier :\n{e}", parent=self.racine)
         return
     self.hab_dernier_export = chemin
-    self.toast("Récap exporté : il s'ouvre dans Excel")
+    self.toast("Exporté : récap, articles, commandes, réceptions et historique e-Atal" if chemin.lower().endswith(".xlsx") else "Récap exporté")
 
 
 @methode
@@ -7514,7 +7950,7 @@ def hab_form_article(self, a=None):
         ct, cq = champ(l, 14, valeur=taille), champ(l, 8, valeur=qte)
         ct.pack(side="left", ipady=3)
         cq.pack(side="left", padx=8, ipady=3)
-        paire = (l, ct, cq)
+        paire = (l, ct, cq, taille)   # taille d'origine : si tu la renommes, ses commandes suivent
         lignes.append(paire)
 
         def retirer():
@@ -7528,8 +7964,10 @@ def hab_form_article(self, a=None):
 
     def valider():
         n, m, d = nom.get().strip(), hab_nombre(mois.get(), 1), hab_lire_date(debut.get())
-        tailles = []
-        for _, ct, cq in lignes:
+        tailles, renommees = [], {}
+        for _, ct, cq, origine in lignes:
+            if origine and ct.get().strip() and ct.get().strip() != origine:
+                renommees[origine] = ct.get().strip()
             if ct.get().strip():
                 q = hab_nombre(cq.get() or 0)
                 if q is None:
@@ -7543,6 +7981,12 @@ def hab_form_article(self, a=None):
             return messagebox.showwarning("Article", "Date de début invalide. Exemple : 09/12/2026.", parent=f)
         if not tailles:
             return messagebox.showwarning("Article", "Ajoute au moins une taille.", parent=f)
+        if len({t["taille"] for t in tailles}) < len(tailles):
+            return messagebox.showwarning("Article", "Une même taille est écrite deux fois.", parent=f)
+        if a and renommees:
+            for c in self.hab["commandes"]:
+                if c.get("articleId") == a["id"] and c.get("taille") in renommees:
+                    c["taille"] = renommees[c["taille"]]
         nouveau = {"id": a["id"] if a else hab_id("a"), "nom": n, "periodeMois": m, "debutCycle": d, "tailles": tailles}
         if a:
             self.hab["articles"] = [nouveau if x["id"] == a["id"] else x for x in self.hab["articles"]]
@@ -7584,6 +8028,29 @@ def hab_form_commande(self, c=None, article=None):
     bon = hab_champ(corps, "N° de bon", (c or {}).get("bon", ""), 16, ligne=2, colonne=1)
     notes = hab_champ(corps, "Notes (fournisseur, remarque)", (c or {}).get("notes", ""), 40, ligne=3)
     notes.grid(columnspan=2)
+    receptions = []   # [(cadre, quantité, date)] : chaque livraison reste modifiable
+    if c:
+        libelle(corps, "Réceptions (quantité, date)", 9, GRIS).grid(row=8, column=0, columnspan=2, sticky="w", pady=(12, 2))
+        zone_rec = tk.Frame(corps, bg=CARTE)
+        zone_rec.grid(row=9, column=0, columnspan=2, sticky="ew")
+
+        def ajouter_reception(q="", d=""):
+            l = tk.Frame(zone_rec, bg=CARTE)
+            l.pack(fill="x", pady=2)
+            cq, cd = champ(l, 8, valeur=q), champ(l, 14, valeur=d)
+            cq.pack(side="left", ipady=3)
+            cd.pack(side="left", padx=8, ipady=3)
+            ligne = (l, cq, cd)
+            receptions.append(ligne)
+
+            def retirer():
+                receptions.remove(ligne)
+                l.destroy()
+            Bouton(l, "×", retirer, petit=True).pack(side="left")
+        for x in c.get("receptions", []):
+            ajouter_reception(x.get("qte", ""), hab_fr(x.get("date")))
+        Bouton(corps, "Ajouter une réception", lambda: ajouter_reception("", hab_fr(hab_aujourdhui())), petit=True).grid(
+            row=10, column=0, sticky="w", pady=(6, 0))
 
     def article_change(_e=None):
         choix_taille["values"] = tailles()
@@ -7598,10 +8065,20 @@ def hab_form_commande(self, c=None, article=None):
             return messagebox.showwarning("Commande", "Date invalide. Exemple : 09/12/2026.", parent=f)
         if not choix_taille.get():
             return messagebox.showwarning("Commande", "Choisis une taille.", parent=f)
+        recues = []
+        for _, cq, cd in receptions:
+            if not cq.get().strip() and not cd.get().strip():
+                continue
+            rq, rd = hab_nombre(cq.get(), 1), hab_lire_date(cd.get())
+            if rq is None or rd is None:
+                return messagebox.showwarning("Commande", "Une réception est mal remplie (quantité 1 ou plus, date JJ/MM/AAAA).", parent=f)
+            recues.append({"qte": rq, "date": rd})
+        if sum(x["qte"] for x in recues) > q:
+            return messagebox.showwarning("Commande", f"Les réceptions dépassent la quantité commandée ({q}).", parent=f)
         a = next(a for a in self.hab["articles"] if a["nom"] == choix_art.get())
         nouvelle = {"id": c["id"] if c else hab_id("c"), "articleId": a["id"], "taille": choix_taille.get(), "qte": q,
                     "date": d, "bon": bon.get().strip(), "notes": notes.get().strip(),
-                    "receptions": (c or {}).get("receptions", [])}
+                    "receptions": recues if c else []}
         if c:
             self.hab["commandes"] = [nouvelle if x["id"] == c["id"] else x for x in self.hab["commandes"]]
         else:
@@ -7612,6 +8089,7 @@ def hab_form_commande(self, c=None, article=None):
     Bouton(boutons, "Enregistrer", valider, "principal").pack(side="right")
     Bouton(boutons, "Annuler", f.destroy).pack(side="right", padx=8)
     self.hab_valider = valider
+    self.hab_receptions_form = receptions
     return f, choix_art, choix_taille, qte, date, bon, notes
 
 
