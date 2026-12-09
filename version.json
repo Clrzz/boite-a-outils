@@ -1,6 +1,6 @@
 {
-  "version": "3.6.0",
+  "version": "3.7.0",
   "plugin": "1.4.9",
-  "notes": "Santé du PC > Écran : vérifie que ton écran est bien à 165 Hz, test des pixels morts, et luminosité Jour / Soir / Nuit. Stream Deck : nouvelle touche « Luminosité » (réinstalle le plugin dans Réglages > Stream Deck). À faire : te prévient quand le PC n'a pas redémarré depuis 7 jours.",
-  "sha256": "122234471d7895c9d0a4c3eda2810a75a9346daba0df4599e9045c4c4f5075a5"
+  "notes": "Nouveau : l'Habillement de la caserne. Clique sur « Crz Toolbox ▾ » en haut à gauche : dotation par taille, renouvellements, commandes et réceptions (tout est modifiable), historique de tes demandes e-Atal (copier-coller depuis e-HOM), et export Excel de tout. Les échéances proches s'affichent aussi dans le À faire de la Toolbox.",
+  "sha256": "5449e7d9fea23f5db6599d6268573d37dc531f275f98a5208d9c66440a5e6027"
 }

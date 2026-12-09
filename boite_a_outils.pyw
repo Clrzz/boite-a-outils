@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.6.0"
+VERSION = "3.7.0"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -2142,6 +2142,11 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.7.0", "Habillement de la caserne", [
+        "Clique sur « Crz Toolbox ▾ » en haut à gauche pour passer à « Crz Habillement » : Accueil, Articles, Commandes, Récap",
+        "Dotation par taille et renouvellement tous les X mois (tes surpantalons de feu sont déjà saisis), commandes et réceptions même partielles, tout est modifiable",
+        "Export Excel complet (récap, articles, commandes, réceptions), et les échéances proches s'affichent aussi dans le « À faire » de la Toolbox",
+    ]),
     ("3.6.0", "Écran, luminosité et redémarrage", [
         "Santé du PC > Écran : vérifie que ton écran tourne à sa fréquence max (165 Hz et pas 60), et test des pixels morts",
         "Luminosité de l'écran : Jour, Soir, Nuit, dans Santé du PC > Écran et sur la nouvelle touche Stream Deck « Luminosité » (plugin 1.4.9, à réinstaller dans Réglages > Stream Deck)",
@@ -2265,14 +2270,23 @@ class BoiteAOutils:
         menu = tk.Frame(racine, bg=MENU, width=214)
         menu.pack(side="left", fill="y")
         menu.pack_propagate(False)   # garde la largeur fixe
-        # Le logo : une petite LED cyan dans un carré, puis « Crz Toolbox »
-        logo = tk.Canvas(menu, bg=MENU, height=28, highlightthickness=0)
+        # Le logo : une petite LED cyan dans un carré, puis « Crz Toolbox ▾ ».
+        # Un clic dessus ouvre le menu qui fait passer de la Toolbox à l'Habillement (et retour).
+        logo = self.logo = tk.Canvas(menu, bg=MENU, height=28, highlightthickness=0, cursor="hand2")
         logo.pack(fill="x", padx=(20, 0), pady=(24, 12))
         rectangle_arrondi(logo, 0, 1, 26, 27, 7, fill=SURFACE, outline=BORD)
         logo.create_oval(9, 10, 17, 18, fill=CYAN, outline="")
         gros = police(13, True)
         logo.create_text(38, 14, text="Crz", fill=TEXTE, anchor="w", font=gros)
-        logo.create_text(38 + tk.font.Font(font=gros).measure("Crz "), 14, text="Toolbox", fill=GRIS, anchor="w", font=police(13))
+        x_nom = 38 + tk.font.Font(font=gros).measure("Crz ")
+        self.logo_nom = logo.create_text(x_nom, 14, text="Toolbox", fill=GRIS, anchor="w", font=police(13))
+        self.logo_fleche = logo.create_image(x_nom + tk.font.Font(font=police(13)).measure("Toolbox") + 8, 15,
+                                             image=icone("chevron-down", GRIS, 14), anchor="w")
+        logo.bind("<Button-1>", self.menu_modes)
+        Bulle(logo, "Passer de la Toolbox à l'Habillement de la caserne")
+        self.mode = "toolbox"
+        self.menu_toolbox = tk.Frame(menu, bg=MENU)   # le menu de la Toolbox ; celui de l'Habillement est à côté, caché
+        self.menu_toolbox.pack(fill="both", expand=True)
         tk.Frame(racine, bg=BORD, width=1).pack(side="left", fill="y")   # trait de séparation
 
         # ----- Zone principale : en-tête + page -----
@@ -2321,7 +2335,7 @@ class BoiteAOutils:
         self.texte_toast.pack(side="left")
 
         # ----- Les pages -----
-        nav = self.navigation = Navigation(menu, zone, titre, sous_titre)
+        nav = self.navigation = Navigation(self.menu_toolbox, zone, titre, sous_titre)
         self.demarrer_serveur()   # pour le Stream Deck
         self.preparer_stats()     # les statistiques servent à plusieurs pages
 
@@ -2340,8 +2354,9 @@ class BoiteAOutils:
         page("sliders-horizontal", "Profils", "Un clic pour passer le PC en mode Jeu, Travail ou Silence", self.page_profils, carte=False)
         nav.groupe("Entretenir")
         page("wrench", "Entretien", "Faire de la place, ranger tes fichiers, voir ce qui se lance au démarrage", self.page_entretien, carte=False)
-        tk.Label(menu, text=f"v{VERSION}", bg=MENU, fg=ETEINT, font=police(8), anchor="w").pack(side="bottom", fill="x", padx=23, pady=(4, 12), before=nav.pages[0][2])
+        tk.Label(self.menu_toolbox, text=f"v{VERSION}", bg=MENU, fg=ETEINT, font=police(8), anchor="w").pack(side="bottom", fill="x", padx=23, pady=(4, 12), before=nav.pages[0][2])
         nav.quand_change = self.page_changee
+        self.preparer_habillement(menu, zone, titre, sous_titre)   # le 2e espace, caché tant qu'on ne l'ouvre pas
         self.aller_a("Accueil")
 
         # ----- Clavier, fermeture, démarrage -----
@@ -2408,6 +2423,8 @@ class BoiteAOutils:
     def aller_a(self, nom, onglet=None):
         """Ouvre une page du menu par son nom (et, si on veut, un de ses onglets)."""
         noms = [p[1] for p in self.navigation.pages]
+        if nom in noms and self.mode != "toolbox":
+            self.changer_mode("toolbox", ouvrir=False)
         if nom in noms:
             self.navigation.select(noms.index(nom))
             if onglet and nom in self.sous_pages:
@@ -2548,6 +2565,11 @@ class BoiteAOutils:
             liste.append((f"Ouvrir : {nom}", lambda n=nom: self.aller_a(n)))
             for onglet in getattr(self.sous_pages.get(nom), "pages", {}):
                 liste.append((f"Ouvrir : {nom} › {onglet}", lambda n=nom, o=onglet: self.aller_a(n, o)))
+        for _, nom, *_ in getattr(self, "nav_hab", None).pages if getattr(self, "nav_hab", None) else []:
+            liste.append((f"Ouvrir : Habillement › {nom}", lambda n=nom: self.aller_hab(n)))
+        liste += [("Action : Habillement, nouvelle commande", lambda: (self.aller_hab("Commandes"), self.hab_form_commande())),
+                  ("Action : Habillement, tout exporter pour Excel", lambda: (self.aller_hab("Récap"), self.hab_exporter())),
+                  ("Action : Habillement, importer d'e-Atal", lambda: (self.aller_hab("Historique"), self.hab_form_import()))]
         liste += [
             ("Action : couper ou réactiver le micro", self.basculer_micro),
             ("Action : mode jeu (profil Jeu)", self.mode_jeu),
@@ -6762,6 +6784,1377 @@ def fenetre_qr(self, fichier, qr):
     f.bind("<Escape>", lambda e: fermer())
     self.fenetre_envoi = (f, lien, envoye)
     surveiller()
+
+
+# =============================================================
+#  👕 CRZ HABILLEMENT  -  l'habillement de la caserne
+#  Un 2e espace dans la même fenêtre : « Crz Toolbox ▾ » en haut à gauche
+#  fait passer de l'un à l'autre. Pour chaque article (surpantalon, veste...) :
+#  la dotation par taille, un renouvellement tous les X mois, les commandes
+#  et leurs réceptions (même partielles), et un récap pour Excel.
+#  Tout est gardé dans habillement.json, dans le dossier des données.
+# =============================================================
+
+import calendar
+import csv
+import io
+import random
+import html
+import unicodedata
+import zipfile
+from xml.sax.saxutils import escape as hab_xml
+import datetime as dt
+
+FICHIER_HABILLEMENT = DOSSIER_APPLI / "habillement.json"
+HAB_JOURS_BIENTOT = 30    # une échéance à 30 jours ou moins passe en « Bientôt »
+
+# Ta dotation de départ (09/12/2026) : surpantalons de feu, renouvelés tous les 6 mois
+HAB_DEPART = {
+    "articles": [{"id": "a-surpantalon", "nom": "Surpantalon de feu", "periodeMois": 6, "debutCycle": "2026-12-09",
+                  "tailles": [{"taille": t, "qte": q} for t, q in
+                              (("2XXL", 1), ("2XL", 3), ("2L", 2), ("1XL", 5), ("1L", 3), ("1M", 2))]}],
+    "commandes": [],
+}
+
+MASQUES_ICONES.update({
+    ("shirt", 14): "eNotjjEOglAQRGc/5KOJGEOjRioKsILCE3AUY6IhXgapuQB8TkFBBwXUFFoZtaZ2QafYtzPZ7C4A8iSR9AgsK64GH/CHKragqyJIStMsk6BQutMLGFnfZwZE78jO5nHX5WJ3EmmTzAUgZrcmBcnTew1Ng/m88mqg3oBh1gaDVu3PtTuasB3d8h82ls4ymilcfA7jT/uXBYKg4yNXKr+fwYc4CKPLJQq5wReHJirX",
+    ("shirt", 16): "eNo1j7sOglAMhv/DIcQ3YDO+ALMjysTEzspkHBgdHJycJCTeFhIcvAyG0YlNnsAVOS/gJmFigcTqwbZp+zVt04IB0MkxnRJGOgyKB1QVjyIYEtpt4jUmYDZe0trguQ/M6zCs54Cfc/a0eA9OmjrocevJkC0BhVZ93TID3FJMoXGuYSJKl+rG7QIVZPu7QaghOErexARQld1J8vasyPjnLq6pzhj1dXNRDA6y1VXy7D1gJP3X4st0R1TlQuTVgf/uol9HY5LRL/0AqKM5OQ==",
+    ("truck", 14): "eNpjYGQAAyjFoG9kZGjCAeU2Pz155uTFk0JMzEBO4H1hkNjyZWCpvCUMrAwsDF4fTy1iYGbMWMPIwsDMkLjf6MhcBpbM1QwgXvJqBrZbJQyZaxjZWVgYk9azskg9tc2EaE9YBSQW52UfFKibJMWbvb2hSXB/lszBa7+/P7hw6/3vf9cOyzCwSFZPlpMUF++tkWSFuw/qWEZGFhYmRhDJyMgAAP0SLjY=",
+    ("truck", 16): "eNpjYGJkAAEmBghgZEBjSJ25e/fenQdzGViYQVzJ66tsHOzsXJ5OhShxfwlR5vjZ1poBaJbjNUZmZmZWZosft743M7AyON0CqWNmsL3PqPItiYEFzr/LyGD+3wUkz8jKBOIzsTOEfFRxvMkCNI2dxeE+yE133N1uMzDEqzAw6FyQi2VguOlq8HXmwfsPp03c+Pf+o8PTPhkweC06/uDh4sXzJt9/dHyRJ9hNIPUMDCD1QC4TyDwWIABRYF8yQigmFpBaAN1pOms=",
+    ("package", 14): "eNpjYGBgYmFgYGRgZmIAAkYg2+HICXcGBhZGEF9r1Wk/t2MbDIFMJrm6fUUgpVl722SZGNb8r2FgYGVlYCj9v5mBYVPunHNRDAyhpxfG72Vg2O7F4LBj07q9zgxWBxgYtoYBdS0CKmJx3weUc2bgZaruZuRlMAbKbV/CxcDYOpWJgXXGHgYm6annchnKOxhSz8yVAVmvt3H3zv3bt5vBXOZy/LQ3AwMz2GVMzCAS7GoAB4EvJw==",
+    ("package", 16): "eNpjYGBgYGQBEgwsjAwQwMzAoLpltw5UhImBQWDimyk9b2aJgjiMDIzZz3cAJVU3vCphYWBkdLh83wyoFGiE3q2bDowMvR8v1wsCzWTgr730eiYDQ98szf2PixgZch4e0u6cz8DQv5SBwePc6eOXfBgYpoD4S5jYGRg2H2JgYGeaDOT3zmVkZ2fons3Azs7UM4+BYcYesMxikKo1yxgYHa4eswfqXMLAYL7/lhMjIwNH9bPNcu0zJFa/aOEBWgt0r+jMxy9fP14oDXY82HeaazYaIHyI7F8AajQ+3A==",
+    ("plus", 14): "eNpjYAABJiYGHICJwcWFAS7LwtA3B0hAZFg4WBonAQm4bHkHXE9rU9OhU01NrS4go10mTZx08gKQgJsEU4lpCrIN6LZjuA0qAwAsORKq",
+    ("plus", 16): "eNpjYAADJiYGPICRQU4GSMABC8PMhUACiT9xEZzPyMLCwTJlMZBgQWjpmAVlMDHITps4edKF65MmT5wmC7JXZt6ixYuu3wUS82QYmNDVYzUPxT4s7kF3LyaA+xcABQkX+A==",
+})
+
+
+# ---------- les dates (gardées en AAAA-MM-JJ, montrées en JJ/MM/AAAA) ----------
+
+def hab_aujourdhui():
+    return dt.date.today().isoformat()
+
+
+def hab_fr(iso):
+    """« 2026-12-09 » -> « 09/12/2026 »."""
+    try:
+        a, m, j = str(iso).split("-")
+        return f"{j}/{m}/{a}"
+    except ValueError:
+        return ""
+
+
+def hab_lire_date(texte):
+    """« 09/12/2026 », « 9/12/26 » ou « 2026-12-09 » -> « 2026-12-09 ». None si la date n'existe pas."""
+    texte = str(texte).strip()
+    for forme in ("%d/%m/%Y", "%d/%m/%y", "%Y-%m-%d", "%d-%m-%Y", "%d.%m.%Y"):
+        try:
+            return dt.datetime.strptime(texte, forme).date().isoformat()
+        except ValueError:
+            pass
+    return None
+
+
+def hab_ajouter_mois(iso, mois):
+    """La même date, `mois` mois plus tard (le 31 devient le dernier jour du mois s'il le faut)."""
+    d = dt.date.fromisoformat(iso)
+    total = d.month - 1 + int(mois)
+    annee, mois_ = d.year + total // 12, total % 12 + 1
+    return dt.date(annee, mois_, min(d.day, calendar.monthrange(annee, mois_)[1])).isoformat()
+
+
+def hab_jours(iso, aujourdhui=None):
+    return (dt.date.fromisoformat(iso) - dt.date.fromisoformat(aujourdhui or hab_aujourdhui())).days
+
+
+def hab_pluriel(n, mot):
+    return f"{n} {mot}{'s' if n > 1 else ''}"
+
+
+# ---------- les calculs (les mêmes que la version web) ----------
+
+def hab_recu(c):
+    return sum(int(r.get("qte", 0)) for r in c.get("receptions", []))
+
+
+def hab_stats(a, commandes, aujourdhui=None):
+    """Le cycle en cours d'un article : par taille (dotation, commandé, reçu, reste, à commander), totaux,
+    échéance et état (Renouvelé, En retard, Bientôt, Normal). Seules les commandes passées depuis le début du cycle comptent."""
+    du_cycle = [c for c in commandes if c.get("articleId") == a["id"] and c.get("date", "") >= a["debutCycle"]]
+    tailles = []
+    for t in a.get("tailles", []):
+        cs = [c for c in du_cycle if c.get("taille") == t["taille"]]
+        cm, rc, q = sum(int(c.get("qte", 0)) for c in cs), sum(hab_recu(c) for c in cs), int(t.get("qte", 0))
+        tailles.append({"taille": t["taille"], "qte": q, "cm": cm, "rc": rc, "reste": max(q - rc, 0), "acmd": max(q - cm, 0)})
+    tot = sum(t["qte"] for t in tailles)
+    rc = sum(min(t["rc"], t["qte"]) for t in tailles)
+    cm = sum(min(t["cm"], t["qte"]) for t in tailles)
+    ech = hab_ajouter_mois(a["debutCycle"], a["periodeMois"])
+    j = hab_jours(ech, aujourdhui)
+    fini = bool(tot) and rc >= tot
+    if fini:
+        etat, couleur = "Renouvelé", VERT
+    elif j < 0:
+        etat, couleur = "En retard", ROUGE
+    elif j <= HAB_JOURS_BIENTOT:
+        etat, couleur = "Bientôt", ORANGE
+    else:
+        etat, couleur = "Normal", VERT
+    return {"t": tailles, "tot": tot, "rc": rc, "cm": cm, "att": max(cm - rc, 0), "acmd": max(tot - cm, 0),
+            "ech": ech, "j": j, "etat": etat, "couleur": couleur, "fini": fini}
+
+
+def hab_global(articles, commandes, aujourdhui=None):
+    tous = [(a, hab_stats(a, commandes, aujourdhui)) for a in articles]
+    restants = sorted((x for x in tous if not x[1]["fini"]), key=lambda x: x[1]["j"])
+    return {"tous": tous, "tot": sum(s["tot"] for _, s in tous), "rc": sum(s["rc"] for _, s in tous),
+            "att": sum(s["att"] for _, s in tous), "acmd": sum(s["acmd"] for _, s in tous),
+            "prochain": restants[0] if restants else None}
+
+
+def hab_a_faire(g, demandes=()):
+    """[(niveau, texte, bouton, action)] : échéances dépassées ou proches, pièces à commander, livraisons attendues.
+    action = ("articles",) / ("reste", id_article) / ("commandes",)"""
+    points = []
+    for a, s in g["tous"]:
+        if s["fini"]:
+            continue
+        if s["j"] < 0:
+            points.append(("alerte", f"{a['nom']} : échéance dépassée de {-s['j']} j", "Voir", ("articles",)))
+        elif s["j"] <= HAB_JOURS_BIENTOT:
+            points.append(("attention", f"{a['nom']} : échéance dans {s['j']} j", "Voir", ("articles",)))
+        if s["acmd"]:
+            points.append(("info", f"{a['nom']} : {hab_pluriel(s['acmd'], 'pièce')} à commander", "Commander", ("reste", a["id"])))
+    if g["att"]:
+        points.append(("info", f"{hab_pluriel(g['att'], 'pièce')} en attente de livraison", "Voir", ("commandes",)))
+    en_cours = sum(1 for d in demandes if hab_demande_en_cours(d))
+    if en_cours:
+        points.append(("info", f"{hab_pluriel(en_cours, 'demande')} e-Atal pas encore livrée{'s' if en_cours > 1 else ''}", "Voir", ("historique",)))
+    return points
+
+
+def hab_lignes_recap(articles, commandes, aujourdhui=None):
+    lignes = []
+    for a in articles:
+        s = hab_stats(a, commandes, aujourdhui)
+        lignes += [[a["nom"], t["taille"], t["qte"], t["cm"], t["rc"], t["reste"], hab_fr(s["ech"])] for t in s["t"]]
+    return lignes
+
+
+def hab_csv(articles, commandes, aujourdhui=None):
+    """Le récap pour Excel : point-virgule et BOM, pour qu'Excel (en français) ouvre les colonnes et les accents tout seul."""
+    noms = {a["id"]: a["nom"] for a in articles}
+    lignes = [["Article", "Taille", "Dotation", "Commandé (cycle)", "Reçu (cycle)", "Reste", "Échéance"],
+              *hab_lignes_recap(articles, commandes, aujourdhui), [], ["Commandes"],
+              ["Date", "Article", "Taille", "Qté", "N° bon", "Reçu", "Réceptions", "Notes"]]
+    for c in sorted(commandes, key=lambda c: c.get("date", "")):
+        lignes.append([hab_fr(c.get("date")), noms.get(c.get("articleId"), ""), c.get("taille", ""), c.get("qte", ""),
+                       c.get("bon", ""), hab_recu(c),
+                       ", ".join(f"{r['qte']} le {hab_fr(r['date'])}" for r in c.get("receptions", [])), c.get("notes", "")])
+    sortie = io.StringIO()
+    csv.writer(sortie, delimiter=";", lineterminator="\r\n").writerows(lignes)
+    return "﻿" + sortie.getvalue()
+
+
+def hab_feuilles(articles, commandes, aujourdhui=None, demandes=()):
+    """Tout l'habillement en 4 feuilles : [(nom, lignes)], la 1re ligne de chaque feuille = les titres."""
+    noms = {a["id"]: a["nom"] for a in articles}
+    articles_l = [["Article", "Renouvellement (mois)", "Début du cycle", "Échéance", "État", "Taille", "Dotation"]]
+    for a in articles:
+        st = hab_stats(a, commandes, aujourdhui)
+        for t in a.get("tailles", []):
+            articles_l.append([a["nom"], int(a["periodeMois"]), hab_fr(a["debutCycle"]), hab_fr(st["ech"]), st["etat"], t["taille"], int(t["qte"])])
+    cmd_l = [["Date", "Article", "Taille", "Quantité", "N° de bon", "Reçu", "Reste", "État", "Notes"]]
+    rec_l = [["Date de réception", "Article", "Taille", "Quantité reçue", "N° de bon", "Commandé le"]]
+    for c in sorted(commandes, key=lambda c: c.get("date", "")):
+        q, r = int(c.get("qte", 0)), hab_recu(c)
+        cmd_l.append([hab_fr(c.get("date")), noms.get(c.get("articleId"), "Article supprimé"), c.get("taille", ""), q,
+                      c.get("bon", ""), r, max(q - r, 0), "Reçue" if r >= q else ("Partielle" if r else "En attente"), c.get("notes", "")])
+        for x in c.get("receptions", []):
+            rec_l.append([hab_fr(x.get("date")), noms.get(c.get("articleId"), "Article supprimé"), c.get("taille", ""),
+                          int(x.get("qte", 0)), c.get("bon", ""), hab_fr(c.get("date"))])
+    recap = [["Article", "Taille", "Dotation", "Commandé (cycle)", "Reçu (cycle)", "Reste", "Échéance"],
+             *hab_lignes_recap(articles, commandes, aujourdhui)]
+    hist = [["N° e-Atal", "N° Atal", "Saisie le", "Nature", "Objet", "Agent", "Description", "État", "Livraison", "Dernière modif."]]
+    for d in sorted(demandes, key=lambda d: (d.get("saisie", ""), d.get("num", "")), reverse=True):
+        hist.append([d.get("num", ""), d.get("atal", ""), hab_fr(d.get("saisie")), d.get("nature", ""), d.get("objet", ""),
+                     d.get("agent", ""), d.get("description", ""), d.get("etat", ""), d.get("livraison", ""), hab_fr(d.get("modif"))])
+    return [("Récap", recap), ("Articles", articles_l), ("Commandes", cmd_l), ("Réceptions", rec_l), ("Historique e-Atal", hist)]
+
+
+def hab_xlsx(feuilles):
+    """Un vrai fichier Excel (.xlsx), sans librairie : quelques fichiers XML dans un zip. Titres en gras, colonnes élargies."""
+    def colonne(i):
+        nom = ""
+        i += 1
+        while i:
+            i, r = divmod(i - 1, 26)
+            nom = chr(65 + r) + nom
+        return nom
+
+    def feuille(lignes):
+        larg = {}
+        rangs = []
+        for y, ligne in enumerate(lignes, 1):
+            cellules = []
+            for x, v in enumerate(ligne):
+                if v is None or v == "":
+                    continue
+                ref = f"{colonne(x)}{y}"
+                style = ' s="1"' if y == 1 else ""
+                larg[x] = max(larg.get(x, 8), min(len(str(v)) + 2, 60))
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    cellules.append(f'<c r="{ref}"{style}><v>{v}</v></c>')
+                else:
+                    cellules.append(f'<c r="{ref}" t="inlineStr"{style}><is><t xml:space="preserve">{hab_xml(str(v))}</t></is></c>')
+            rangs.append(f'<row r="{y}">{"".join(cellules)}</row>')
+        cols = "".join(f'<col min="{x + 1}" max="{x + 1}" width="{w}" customWidth="1"/>' for x, w in sorted(larg.items()))
+        gel = '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+        return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                f'{gel}{"<cols>" + cols + "</cols>" if cols else ""}<sheetData>{"".join(rangs)}</sheetData></worksheet>')
+
+    ns = 'xmlns="http://schemas.openxmlformats.org/package/2006/relationships"'
+    sortie = io.BytesIO()
+    with zipfile.ZipFile(sortie, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                   '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                   '<Default Extension="xml" ContentType="application/xml"/>'
+                   '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+                   '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+                   + "".join(f'<Override PartName="/xl/worksheets/sheet{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                             for i in range(1, len(feuilles) + 1)) + "</Types>")
+        z.writestr("_rels/.rels", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships {ns}>'
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')
+        z.writestr("xl/workbook.xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                   'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
+                   + "".join(f'<sheet name="{hab_xml(nom)}" sheetId="{i}" r:id="rId{i}"/>' for i, (nom, _) in enumerate(feuilles, 1))
+                   + "</sheets></workbook>")
+        z.writestr("xl/_rels/workbook.xml.rels", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships {ns}>'
+                   + "".join(f'<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{i}.xml"/>'
+                             for i in range(1, len(feuilles) + 1))
+                   + f'<Relationship Id="rId{len(feuilles) + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>')
+        z.writestr("xl/styles.xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                   '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+                   '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+                   '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+                   '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+                   '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+                   '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
+                   '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>')
+        for i, (_, lignes) in enumerate(feuilles, 1):
+            z.writestr(f"xl/worksheets/sheet{i}.xml", feuille(lignes))
+    return sortie.getvalue()
+
+
+# ---------- e-Atal (le portail du SDIS : e-HOM > Suivi de mes demandes) ----------
+# La boîte ne se connecte pas à e-Atal : tu copies la page (Ctrl+A, Ctrl+C) ou tu ouvres un fichier exporté,
+# et on y retrouve chaque demande par son n° e-Atal (DIH...). Réimporter met à jour l'état et la livraison.
+
+HAB_GRADES = {"service", "dotation", "agent", "spv", "spp", "pats", "sssm", "jsp", "homme", "femme"}
+HAB_ETATS = (("prise en compte", "Prise en compte"), ("cloturee", "Clôturée"), ("en cours", "En cours"), ("annulee", "Annulée"),
+             ("refusee", "Refusée"), ("transmise", "Transmise"), ("validee", "Validée"), ("a valider", "À valider"))
+
+
+def hab_sans_accents(texte):
+    """Même longueur que le texte d'origine (un caractère pour un caractère), en minuscules et sans accents."""
+    return "".join(unicodedata.normalize("NFD", ch)[0] for ch in texte).lower()
+
+
+def hab_iso(jjmmaaaa):
+    j, m, a = jjmmaaaa.split("/")
+    return f"{a}-{m}-{j}"
+
+
+def hab_lire_eatal(texte):
+    """Retrouve les demandes dans le texte copié depuis e-Atal (ou lu dans un fichier exporté). Une demande commence à son n° DIH."""
+    texte = texte.replace("\xa0", " ").replace("\r", "")
+    debuts = [m.start() for m in re.finditer(r"\bDIH\d{6,}", texte)]
+    demandes, vus = [], set()
+    for i, debut in enumerate(debuts):
+        seg = texte[debut: debuts[i + 1] if i + 1 < len(debuts) else len(texte)]
+        bas = hab_sans_accents(seg)
+        num = re.match(r"DIH\d+", seg).group(0)
+        if num in vus:
+            continue
+        vus.add(num)
+        d = {"num": num, "atal": "", "saisie": "", "heure": "", "nature": "", "objet": "", "agent": "", "description": "",
+             "etat": "", "livraison": "", "modif": ""}
+        m = re.search(r"\bDF\d{6,}", seg)
+        if m:
+            d["atal"] = m.group(0)
+        m_nat = re.search(r"habillement(\s+hors\s+dotation)?", bas)
+        if m_nat:
+            d["nature"] = "Habillement hors dotation" if m_nat.group(1) else "Habillement"
+        # État et livraison : de préférence dans la case juste avant la nature
+        zone = bas[(m.end() if m else 0): (m_nat.start() if m_nat and m_nat.start() > (m.end() if m else 0) else len(bas))]
+        for cherche in (zone, bas):
+            etat = next((nom for cle, nom in HAB_ETATS if cle in cherche), "")
+            if etat:
+                d["etat"] = etat
+                break
+        for cherche in (zone, bas):
+            if "livree totalement" in cherche or "livre totalement" in cherche:
+                d["livraison"] = "Livrée"
+            elif "partiel" in cherche:
+                d["livraison"] = "Partielle"
+            elif "refusee" in cherche and cherche is zone:
+                d["livraison"] = "Refusée"
+            elif "non livree" in cherche or "en attente" in cherche:
+                d["livraison"] = "En attente"
+            if d["livraison"]:
+                break
+        m_saisie = re.search(r"saisie\s+(\d{2}/\d{2}/\d{4})(?:\s+(\d{1,2}:\d{2}))?", bas) or re.search(r"(\d{2}/\d{2}/\d{4})(?:\s+(\d{1,2}:\d{2}))?", bas)
+        if m_saisie:
+            d["saisie"], d["heure"] = hab_iso(m_saisie.group(1)), m_saisie.group(2) or ""
+        dates = re.findall(r"(\d{2}/\d{2}/\d{4})", seg)
+        if dates:
+            d["modif"] = hab_iso(dates[-1])
+        # Objet : entre la date de saisie et « Service » (le bénéficiaire)
+        i_service = bas.find("service", m_saisie.end() if m_saisie else 0)
+        if m_saisie and i_service > 0:
+            d["objet"] = " ".join(seg[m_saisie.end():i_service].split())
+        # Bénéficiaire : « Service Dotation Agent / Acigne SPV HOMME / NOM Prénom », jusqu'aux réponses (« Le  Action »)
+        m_rep = re.search(r"\ble\s+action\b", bas[i_service:]) if i_service > 0 else None
+        centre = ""
+        if i_service > 0:
+            fin_benef = i_service + m_rep.start() if m_rep else len(seg)
+            mots = [w for w in seg[i_service:fin_benef].split() if hab_sans_accents(w) not in HAB_GRADES]
+            if mots:
+                centre, d["agent"] = mots[0], " ".join(mots[1:])
+        # Description : après le lieu de livraison (le centre), avant le contact (« Nom »)
+        if m_rep:
+            apres = i_service + m_rep.end()
+            i_nom = bas.find("nom", apres)
+            zone_desc = seg[apres: i_nom if i_nom > 0 else len(seg)]
+            zbas = hab_sans_accents(zone_desc)
+            i_lieu = zbas.rfind(hab_sans_accents(centre)) if centre else -1
+            if i_lieu >= 0:
+                d["description"] = " ".join(zone_desc[i_lieu + len(centre):].split()).lstrip("é ").strip()
+            else:
+                m_b = re.search(r"bonjour", zbas)
+                d["description"] = " ".join(zone_desc[m_b.start():].split()) if m_b else ""
+        demandes.append(d)
+    return demandes
+
+
+def hab_texte_fichier(chemin):
+    """Le texte d'un fichier exporté d'e-Atal : Excel (.xlsx), page web enregistrée ou .xls « HTML », CSV ou texte."""
+    brut = Path(chemin).read_bytes()
+    if brut[:2] == b"PK":   # .xlsx
+        with zipfile.ZipFile(io.BytesIO(brut)) as z:
+            partages = []
+            if "xl/sharedStrings.xml" in z.namelist():
+                partages = ["".join(t) for t in (re.findall(r"<t[^>]*>(.*?)</t>", si, re.S)
+                                                for si in re.findall(r"<si>(.*?)</si>", z.read("xl/sharedStrings.xml").decode("utf-8"), re.S))]
+            lignes = []
+            for nom in sorted(n for n in z.namelist() if n.startswith("xl/worksheets/sheet")):
+                for rangee in re.findall(r"<row[^>]*>(.*?)</row>", z.read(nom).decode("utf-8"), re.S):
+                    cellules = []
+                    for attrs, contenu in re.findall(r"<c([^>]*)>(.*?)</c>", rangee, re.S):
+                        v = re.search(r"<v>(.*?)</v>", contenu, re.S)
+                        if 't="s"' in attrs and v:
+                            cellules.append(partages[int(v.group(1))])
+                        elif v:
+                            cellules.append(v.group(1))
+                        else:
+                            cellules.append("".join(re.findall(r"<t[^>]*>(.*?)</t>", contenu, re.S)))
+                    lignes.append("\t".join(cellules))
+            return html.unescape("\n".join(lignes))
+    if brut[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        raise ValueError("ancien format Excel (.xls)")
+    for codage in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            texte = brut.decode(codage)
+            break
+        except UnicodeDecodeError:
+            continue
+    if re.search(r"<t[dr][\s>]", texte, re.I):   # page web ou .xls qui est en fait du HTML
+        texte = re.sub(r"(?is)<(script|style).*?</\1>", " ", texte)
+        texte = re.sub(r"(?i)</t[dh]>", "\t", texte)
+        texte = re.sub(r"(?i)<br\s*/?>|</tr>|</p>|</div>", "\n", texte)
+        texte = html.unescape(re.sub(r"<[^>]+>", " ", texte))
+    return texte.replace(";", "\t")
+
+
+def hab_fusionner_demandes(anciennes, nouvelles):
+    """Ajoute les nouvelles demandes et met à jour l'état et la livraison des autres (même n° e-Atal).
+    Ce que tu as corrigé à la main (objet, agent, description) est gardé. Renvoie (liste, nb ajoutées, nb mises à jour)."""
+    par_num = {d["num"]: dict(d) for d in anciennes}
+    ajout = maj = 0
+    for d in nouvelles:
+        if d["num"] in par_num:
+            avant = par_num[d["num"]]
+            apres = dict(avant)
+            for k, v in d.items():   # l'état et la livraison suivent e-Atal, le reste garde tes corrections
+                if v and (k in ("etat", "livraison", "modif", "atal") or not avant.get(k)):
+                    apres[k] = v
+            if apres != avant:
+                maj += 1
+            par_num[d["num"]] = apres
+        else:
+            par_num[d["num"]] = d
+            ajout += 1
+    return sorted(par_num.values(), key=lambda d: (d.get("saisie", ""), d.get("num", "")), reverse=True), ajout, maj
+
+
+def hab_demande_en_cours(d):
+    return d.get("livraison") in ("En attente", "Partielle", "") and d.get("etat") not in ("Clôturée", "Annulée", "Refusée")
+
+
+def hab_texte(articles, commandes, aujourdhui=None):
+    blocs = []
+    for a in articles:
+        s = hab_stats(a, commandes, aujourdhui)
+        blocs.append(f"{a['nom']} (échéance {hab_fr(s['ech'])}) : {s['rc']}/{s['tot']} reçus\n" + "\n".join(
+            f"  {t['taille']} : dotation {t['qte']}, commandé {t['cm']}, reçu {t['rc']}" + (f", reste {t['reste']}" if t["reste"] else "")
+            for t in s["t"]))
+    return "\n\n".join(blocs)
+
+
+def hab_id(prefixe):
+    return prefixe + format(int(time.time() * 1000), "x") + format(random.randrange(16 ** 4), "04x")
+
+
+# ---------- l'espace Habillement dans la fenêtre ----------
+
+@methode
+def preparer_habillement(self, menu, zone, titre, sous_titre):
+    donnees = charger_json(FICHIER_HABILLEMENT, None)
+    if not isinstance(donnees, dict) or "articles" not in donnees:
+        donnees = json.loads(json.dumps(HAB_DEPART))   # 1er lancement : ta dotation de départ
+        ecrire_json(FICHIER_HABILLEMENT, donnees)
+    self.hab = {"articles": list(donnees.get("articles", [])), "commandes": list(donnees.get("commandes", [])),
+                "demandes": list(donnees.get("demandes", []))}
+    self.hab_vue_hist, self.hab_cherche = "cours", ""
+    self.hab_vue_cmd, self.hab_filtre = "attente", ""
+    self.menu_hab = tk.Frame(menu, bg=MENU)   # caché tant qu'on reste dans la Toolbox
+    nav = self.nav_hab = Navigation(self.menu_hab, zone, titre, sous_titre)
+
+    def page(nom_icone, nom, aide, constructeur, carte=True):
+        cadre = Carte(zone, padx=20, pady=16) if carte else tk.Frame(zone, bg=FOND)
+        nav.add(cadre, nom_icone, nom, aide)
+        constructeur(cadre)
+
+    nav.groupe("Suivre")
+    page("layout-dashboard", "Accueil", "L'habillement de la caserne en un coup d'œil, et ce qu'il y a à faire", self.hab_page_accueil, carte=False)
+    page("shirt", "Articles", "Ta dotation par article et par taille, cycle par cycle", self.hab_page_articles, carte=False)
+    page("truck", "Commandes", "Ce que tu as commandé, et ce qui est arrivé", self.hab_page_commandes)
+    page("clock", "Historique", "Tes demandes e-Atal passées et en cours, avec leur livraison", self.hab_page_historique)
+    nav.groupe("Bilan")
+    page("chart-column", "Récap", "Le bilan du cycle en cours, à exporter pour Excel ou copier", self.hab_page_recap)
+    tk.Label(self.menu_hab, text=f"v{VERSION}", bg=MENU, fg=ETEINT, font=police(8), anchor="w").pack(
+        side="bottom", fill="x", padx=23, pady=(4, 12))
+    nav.quand_change = lambda nom: (self.fermer_flottants(), self.hab_rafraichir())
+    self.racine.after(3000, self.verifier_echeances_habillement)
+
+
+@methode
+def menu_modes(self, _evt=None):
+    m = tk.Menu(self.racine, tearoff=0, bg=CARTE, fg=TEXTE, activebackground=ACCENT, activeforeground=FOND)
+    for mode, nom in (("toolbox", "Crz Toolbox"), ("habillement", "Crz Habillement")):
+        m.add_command(label=("✓  " if self.mode == mode else "     ") + nom, command=lambda x=mode: self.changer_mode(x))
+    m.tk_popup(self.logo.winfo_rootx() + 30, self.logo.winfo_rooty() + self.logo.winfo_height() + 4)
+
+
+@methode
+def changer_mode(self, mode, ouvrir=True):
+    """Passe de la Toolbox à l'Habillement (ou l'inverse) : on échange le menu de gauche et la page affichée."""
+    if mode == self.mode:
+        return
+    avant, apres = (self.navigation, self.nav_hab) if mode == "habillement" else (self.nav_hab, self.navigation)
+    menu_avant, menu_apres = (self.menu_toolbox, self.menu_hab) if mode == "habillement" else (self.menu_hab, self.menu_toolbox)
+    for cadre, *_ in avant.pages:
+        cadre.pack_forget()
+    menu_avant.pack_forget()
+    menu_apres.pack(fill="both", expand=True)
+    self.mode = mode
+    nom = "Habillement" if mode == "habillement" else "Toolbox"
+    self.logo.itemconfig(self.logo_nom, text=nom)
+    x = self.logo.coords(self.logo_nom)[0] + tk.font.Font(font=police(13)).measure(nom) + 8
+    self.logo.coords(self.logo_fleche, x, 15)
+    if ouvrir:
+        noms = [p[1] for p in apres.pages]
+        apres.select(noms.index(apres.actuelle) if apres.actuelle in noms else noms.index("Accueil"))
+    self.fermer_flottants()
+
+
+@methode
+def aller_hab(self, nom):
+    if self.mode != "habillement":
+        self.changer_mode("habillement", ouvrir=False)
+    noms = [p[1] for p in self.nav_hab.pages]
+    self.nav_hab.select(noms.index(nom) if nom in noms else 0)
+
+
+@methode
+def hab_sauver(self):
+    ecrire_json(FICHIER_HABILLEMENT, self.hab)
+    self.hab_rafraichir()
+    self.verifier_echeances_habillement(planifier=False)
+
+
+@methode
+def hab_rafraichir(self):
+    """Redessine la page Habillement affichée (et le compteur du menu)."""
+    attente = sum(1 for c in self.hab["commandes"] if hab_recu(c) < int(c.get("qte", 0)))
+    self.nav_hab.compter("Commandes", attente, ROSE)
+    if self.mode != "habillement":
+        return
+    {"Accueil": self.hab_maj_accueil, "Articles": self.hab_maj_articles,
+     "Commandes": self.hab_maj_commandes, "Historique": self.hab_maj_historique, "Récap": self.hab_maj_recap}.get(self.nav_hab.actuelle, lambda: None)()
+
+
+@methode
+def verifier_echeances_habillement(self, planifier=True):
+    """Bonus : les échéances dépassées ou proches apparaissent aussi dans le « À faire » de la Toolbox."""
+    try:
+        g = hab_global(self.hab["articles"], self.hab["commandes"])
+        retard = [(a, s) for a, s in g["tous"] if not s["fini"] and s["j"] < 0]
+        proches = [(a, s) for a, s in g["tous"] if not s["fini"] and 0 <= s["j"] <= HAB_JOURS_BIENTOT]
+        voir = lambda: self.aller_hab("Accueil")
+        if retard:
+            a, s = min(retard, key=lambda x: x[1]["j"])
+            autres = f" (+{len(retard) - 1})" if len(retard) > 1 else ""
+            self.tache("habillement", "attention", f"Habillement : {a['nom']} en retard de {-s['j']} j{autres}",
+                       f"Échéance du {hab_fr(s['ech'])}, {s['rc']}/{s['tot']} pièces reçues.", "Voir", voir, prevenir=False)
+        elif proches:
+            a, s = min(proches, key=lambda x: x[1]["j"])
+            autres = f" (+{len(proches) - 1})" if len(proches) > 1 else ""
+            self.tache("habillement", "info", f"Habillement : {a['nom']}, échéance dans {s['j']} j{autres}",
+                       f"Le {hab_fr(s['ech'])}, {s['rc']}/{s['tot']} pièces reçues.", "Voir", voir)
+        else:
+            self.tache_finie("habillement")
+    finally:
+        if planifier:   # on revérifie toutes les 6 heures (les jours passent même si rien ne change)
+            self.racine.after(6 * 3600 * 1000, self.verifier_echeances_habillement)
+
+
+# ---------- Accueil ----------
+
+@methode
+def hab_page_accueil(self, cadre):
+    ligne1 = tk.Frame(cadre, bg=FOND)
+    ligne1.pack(fill="x")
+    self.hab_tuiles = {}
+    for col, (cle, titre, couleur, aide) in enumerate((
+            ("recues", "Pièces reçues", CYAN, "Les pièces arrivées sur le cycle en cours, sur toute la dotation."),
+            ("livraison", "En livraison", ROSE, "Commandées, pas encore reçues."),
+            ("commander", "À commander", TEXTE, "Les pièces de la dotation pas encore commandées sur ce cycle."),
+            ("echeance", "Prochaine échéance", TEXTE, "Le prochain renouvellement d'un article pas encore complet."))):
+        ligne1.columnconfigure(col, weight=1, uniform="tuile")
+        carte, self.hab_tuiles[cle] = self.tuile(ligne1, titre, couleur)
+        carte.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 5, 0 if col == 3 else 5))
+        Bulle(carte, aide)
+
+    ligne2 = tk.Frame(cadre, bg=FOND)
+    ligne2.pack(fill="x", pady=(12, 0))
+    ligne2.columnconfigure(0, weight=1)
+    ligne2.columnconfigure(1, minsize=344)
+    a_faire = Carte(ligne2, padx=16, pady=12)
+    a_faire.grid(row=0, column=0, sticky="nsew", padx=(0, 5))
+    tete = tk.Frame(a_faire, bg=CARTE)
+    tete.pack(fill="x")
+    petit_titre(tete, "À faire").pack(side="left")
+    self.hab_compteur = tk.Label(tete, text="", bg=CARTE, fg=ETEINT, font=police(9))
+    self.hab_compteur.pack(side="right")
+    self.hab_cadre_a_faire = tk.Frame(a_faire, bg=CARTE)
+    self.hab_cadre_a_faire.pack(fill="both", expand=True, pady=(4, 0))
+
+    droite = tk.Frame(ligne2, bg=FOND)
+    droite.grid(row=0, column=1, sticky="nsew", padx=(5, 0))
+    actions = Carte(droite, padx=13, pady=12)
+    actions.pack(fill="x")
+    petit_titre(actions, "Actions rapides").pack(fill="x", padx=3, pady=(0, 4))
+    grille = tk.Frame(actions, bg=CARTE)
+    grille.pack(fill="x")
+    self.hab_infos = {}
+    for i, (cle, nom_ic, titre, commande) in enumerate((
+            ("commande", "clipboard", "Commande", lambda: self.hab_form_commande()),
+            ("reception", "package", "Réception", lambda: self.hab_aller_commandes("attente")),
+            ("article", "shirt", "Article", lambda: self.hab_form_article()),
+            ("recap", "download", "Récap", lambda: self.aller_hab("Récap")))):
+        grille.columnconfigure(i % 2, weight=1, uniform="a")
+        self.hab_infos[cle] = self.action_rapide(grille, nom_ic, titre, CYAN, commande, i // 2, i % 2)
+    self.hab_infos["commande"].config(text="Nouvelle")
+    self.hab_infos["article"].config(text="Ajouter")
+    self.hab_infos["recap"].config(text="Pour Excel")
+
+    livraisons = Carte(cadre, padx=16, pady=12)
+    livraisons.pack(fill="x", pady=(12, 0))
+    tete = tk.Frame(livraisons, bg=CARTE)
+    tete.pack(fill="x")
+    petit_titre(tete, "Livraisons attendues").pack(side="left")
+    lien = tk.Label(tete, text="Tout voir ›", bg=CARTE, fg=CYAN, font=police(9), cursor="hand2")
+    lien.pack(side="right")
+    lien.bind("<Button-1>", lambda e: self.hab_aller_commandes("attente"))
+    self.hab_cadre_livraisons = tk.Frame(livraisons, bg=CARTE)
+    self.hab_cadre_livraisons.pack(fill="x", pady=(6, 0))
+    self.hab_maj_accueil()
+
+
+@methode
+def hab_maj_accueil(self):
+    g = hab_global(self.hab["articles"], self.hab["commandes"])
+    tot = g["tot"] or 1
+    complet = g["tot"] and g["rc"] >= g["tot"]
+    self.remplir_tuile(self.hab_tuiles["recues"], str(g["rc"]), f"/ {g['tot']}", "Sur le cycle en cours", g["rc"] / tot,
+                       "Complet" if complet else f"{round(100 * g['rc'] / tot)} %", VERT if complet else ETEINT)
+    self.remplir_tuile(self.hab_tuiles["livraison"], str(g["att"]), "pièce" if g["att"] < 2 else "pièces", "Commandées, pas encore reçues",
+                       g["att"] / tot, "", GRIS)
+    self.remplir_tuile(self.hab_tuiles["commander"], str(g["acmd"]), "pièce" if g["acmd"] < 2 else "pièces", "Pas encore commandées",
+                       g["acmd"] / tot, "", GRIS, couleur_jauge=VIOLET)
+    p = g["prochain"]
+    if p:
+        a, s = p
+        a_attendre = max(s["j"], 0) / max(1, int(a["periodeMois"]) * 30.44)
+        self.remplir_tuile(self.hab_tuiles["echeance"], str(abs(s["j"])), "jours de retard" if s["j"] < 0 else "jours",
+                           f"{a['nom']} · {hab_fr(s['ech'])}", a_attendre, s["etat"], s["couleur"], couleur_jauge=s["couleur"])
+    else:
+        self.remplir_tuile(self.hab_tuiles["echeance"], "0", "en attente", "Tout est renouvelé", 0, "Calme", VERT)
+    self.hab_infos["reception"].config(text=f"{g['att']} en attente", fg=ROSE if g["att"] else ETEINT)
+
+    vider(self.hab_cadre_a_faire)
+    points = hab_a_faire(g, self.hab.get("demandes", []))
+    self.hab_compteur.config(text=hab_pluriel(len(points), "point") if points else "Rien", fg=ETEINT)
+    if not points:
+        libelle(self.hab_cadre_a_faire, "Rien à faire", 13, VERT).pack(fill="x", pady=(12, 4))
+        libelle(self.hab_cadre_a_faire, "Tout est commandé et à l'heure. Les échéances proches et les livraisons "
+                                        "attendues s'afficheront ici.", 9, GRIS, largeur=520).pack(fill="x")
+    for niveau, texte, bouton, (quoi, *arg) in points:
+        action = {"articles": lambda: self.aller_hab("Articles"),
+                  "commandes": lambda: self.hab_aller_commandes("attente"),
+                  "historique": lambda: self.hab_aller_historique("cours"),
+                  "reste": lambda i=(arg[0] if arg else None): self.hab_form_reste(i)}[quoi]
+        ligne_etat(self.hab_cadre_a_faire, niveau, texte, "", bouton, action)
+
+    vider(self.hab_cadre_livraisons)
+    noms = {a["id"]: a["nom"] for a in self.hab["articles"]}
+    attendues = sorted((c for c in self.hab["commandes"] if hab_recu(c) < int(c.get("qte", 0))), key=lambda c: c.get("date", ""))
+    if not attendues:
+        libelle(self.hab_cadre_livraisons, "Aucune livraison attendue.", 10, GRIS).pack(fill="x", pady=(2, 2))
+    for c in attendues[:5]:
+        l = tk.Frame(self.hab_cadre_livraisons, bg=CARTE)
+        l.pack(fill="x", pady=2)
+        reste = int(c["qte"]) - hab_recu(c)
+        libelle(l, f"{noms.get(c.get('articleId'), '?')} · {c['taille']}", 10, TEXTE).pack(side="left")
+        libelle(l, f"  commandé le {hab_fr(c['date'])}" + (f" · bon {c['bon']}" if c.get("bon") else ""), 9, ETEINT).pack(side="left")
+        libelle(l, f"{reste} / {c['qte']} attendue{'s' if reste > 1 else ''}", 10, ROSE).pack(side="right")
+    if len(attendues) > 5:
+        libelle(self.hab_cadre_livraisons, f"+ {len(attendues) - 5} autre{'s' if len(attendues) > 6 else ''}", 9, ETEINT).pack(fill="x", pady=(2, 0))
+
+
+# ---------- Articles ----------
+
+def zone_defilante(parent, fond=FOND):
+    """Un cadre qu'on peut faire défiler à la molette. Renvoie le cadre intérieur à remplir."""
+    toile = tk.Canvas(parent, bg=fond, highlightthickness=0)
+    defile = ttk.Scrollbar(parent, orient="vertical", command=toile.yview)
+    toile.configure(yscrollcommand=defile.set)
+    defile.pack(side="right", fill="y")
+    toile.pack(side="left", fill="both", expand=True)
+    dedans = tk.Frame(toile, bg=fond)
+    fen = toile.create_window(0, 0, window=dedans, anchor="nw")
+    toile.bind("<Configure>", lambda e: toile.itemconfigure(fen, width=e.width), add="+")
+    dedans.bind("<Configure>", lambda e: toile.configure(scrollregion=toile.bbox("all")))
+    toile.bind("<Enter>", lambda e: toile.bind_all("<MouseWheel>", lambda ev: toile.yview_scroll(-ev.delta // 120, "units")))
+    toile.bind("<Leave>", lambda e: toile.unbind_all("<MouseWheel>"))
+    return dedans
+
+
+@methode
+def hab_page_articles(self, cadre):
+    haut = tk.Frame(cadre, bg=FOND)
+    haut.pack(fill="x", pady=(0, 10))
+    Bouton(haut, "Ajouter un article", lambda: self.hab_form_article(), "principal", petit=True).pack(side="left")
+    Bouton(haut, "Exporter pour Excel", self.hab_exporter, petit=True).pack(side="right")
+    self.hab_liste_articles = zone_defilante(cadre)
+    self.hab_maj_articles()
+
+
+@methode
+def hab_maj_articles(self):
+    vider(self.hab_liste_articles)
+    articles = sorted(self.hab["articles"], key=lambda a: hab_ajouter_mois(a["debutCycle"], a["periodeMois"]))
+    if not articles:
+        c = Carte(self.hab_liste_articles, padx=20, pady=24)
+        c.pack(fill="x")
+        libelle(c, "Aucun article pour l'instant. Ajoute ton premier article (surpantalon, veste...).", 10, GRIS).pack()
+        return
+    for a in articles:
+        s = hab_stats(a, self.hab["commandes"])
+        c = Carte(self.hab_liste_articles, padx=18, pady=14)
+        c.pack(fill="x", pady=(0, 10))
+        tete = tk.Frame(c, bg=CARTE)
+        tete.pack(fill="x")
+        libelle(tete, a["nom"], 12, TEXTE, True).pack(side="left")
+        libelle(tete, s["etat"], 10, s["couleur"]).pack(side="right")
+        chiffre = tk.Frame(c, bg=CARTE)
+        chiffre.pack(fill="x", pady=(4, 0))
+        tk.Label(chiffre, text=str(s["rc"]), bg=CARTE, fg=CYAN, font=police(22)).pack(side="left")
+        tk.Label(chiffre, text=f"/ {s['tot']} reçus", bg=CARTE, fg=GRIS, font=police(11)).pack(side="left", anchor="s", pady=(0, 6), padx=(4, 0))
+        restant = f"{-s['j']} j de retard" if s["j"] < 0 else f"{s['j']} j restants"
+        libelle(c, f"Tous les {a['periodeMois']} mois · du {hab_fr(a['debutCycle'])} au {hab_fr(s['ech'])} · {restant}",
+                9, ETEINT).pack(fill="x")
+        barre = Jauge(c, CYAN)
+        barre.pack(fill="x", pady=(8, 8))
+        barre.regler(s["rc"] / (s["tot"] or 1), CYAN)
+        table = tk.Frame(c, bg=CARTE)
+        table.pack(fill="x")
+        for col, (titre, droite) in enumerate((("Taille", False), ("Dotation", True), ("Commandé", True), ("Reçu", True), ("Reste", True))):
+            table.columnconfigure(col, weight=1, uniform="t")
+            libelle(table, titre, 9, ETEINT).grid(row=0, column=col, sticky="e" if droite else "w", pady=(0, 4))
+        for r, t in enumerate(s["t"], start=1):
+            valeurs = (t["taille"], t["qte"], t["cm"], t["rc"], t["reste"])
+            for col, v in enumerate(valeurs):
+                couleur = (VERT if not t["reste"] else TEXTE) if col == 4 else (TEXTE if col == 0 else GRIS)
+                libelle(table, str(v), 10, couleur, col == 0).grid(row=r, column=col, sticky="w" if col == 0 else "e", pady=1)
+        boutons = tk.Frame(c, bg=CARTE)
+        boutons.pack(fill="x", pady=(10, 0))
+        if s["acmd"]:
+            Bouton(boutons, "Commander le reste", lambda i=a["id"]: self.hab_form_reste(i), "principal", petit=True).pack(side="left", padx=(0, 8))
+        Bouton(boutons, "Nouvelle commande", lambda i=a["id"]: self.hab_form_commande(article=i), petit=True).pack(side="left", padx=(0, 8))
+        Bouton(boutons, "Nouveau cycle", lambda x=a: self.hab_nouveau_cycle(x), petit=True).pack(side="left", padx=(0, 8))
+        Bouton(boutons, "Modifier", lambda x=a: self.hab_form_article(x), petit=True).pack(side="left")
+
+
+@methode
+def hab_nouveau_cycle(self, a):
+    if messagebox.askyesno("Nouveau cycle", f"Démarrer un nouveau cycle pour « {a['nom']} » à partir d'aujourd'hui ?\n\n"
+                                            "Les compteurs repartent à zéro, l'historique des commandes est gardé.", parent=self.racine):
+        a["debutCycle"] = hab_aujourdhui()
+        self.hab_sauver()
+        self.toast("Nouveau cycle démarré")
+
+
+# ---------- Commandes ----------
+
+@methode
+def hab_page_commandes(self, cadre):
+    haut = tk.Frame(cadre, bg=CARTE)
+    haut.pack(fill="x")
+    self.hab_btn_vues = {}
+    for cle in ("attente", "recu"):
+        b = tk.Label(haut, text="", bg=CARTE, fg=GRIS, font=police(10), padx=12, pady=6, cursor="hand2")
+        b.pack(side="left", padx=(0, 4))
+        b.bind("<Button-1>", lambda e, k=cle: self.hab_aller_commandes(k))
+        self.hab_btn_vues[cle] = b
+    Bouton(haut, "Nouvelle commande", lambda: self.hab_form_commande(), "principal", petit=True).pack(side="right")
+    self.hab_choix_filtre = ttk.Combobox(haut, state="readonly", width=24, font=police(10))
+    self.hab_choix_filtre.pack(side="right", padx=8)
+    self.hab_choix_filtre.bind("<<ComboboxSelected>>", lambda e: self.hab_changer_filtre())
+    libelle(cadre, "Une ligne par taille commandée. « Réceptionner » note une livraison, même partielle (double-clic aussi).",
+            9, GRIS).pack(fill="x", pady=(8, 6))
+    liste = tk.Frame(cadre, bg=CARTE)
+    liste.pack(fill="both", expand=True)
+    colonnes = (("article", "Article", 200, "w"), ("taille", "Taille", 70, "w"), ("qte", "Qté", 50, "e"),
+                ("date", "Commandé le", 100, "w"), ("bon", "N° bon", 110, "w"), ("recu", "Reçu", 70, "e"), ("notes", "Notes", 180, "w"))
+    self.hab_table_cmd = ttk.Treeview(liste, columns=[c[0] for c in colonnes], show="headings", height=12, selectmode="browse")
+    for cle, titre, larg, ancre in colonnes:
+        self.hab_table_cmd.heading(cle, text=titre, anchor=ancre)
+        self.hab_table_cmd.column(cle, width=larg, anchor=ancre, stretch=cle in ("article", "notes"))
+    self.hab_table_cmd.tag_configure("partiel", foreground=ORANGE)
+    self.hab_table_cmd.tag_configure("complet", foreground=VERT)
+    defile = ttk.Scrollbar(liste, orient="vertical", command=self.hab_table_cmd.yview)
+    self.hab_table_cmd.configure(yscrollcommand=defile.set)
+    defile.pack(side="right", fill="y")
+    self.hab_table_cmd.pack(side="left", fill="both", expand=True)
+    self.hab_table_cmd.bind("<Double-1>", lambda e: self.hab_receptionner())
+    bas = tk.Frame(cadre, bg=CARTE)
+    bas.pack(fill="x", pady=(10, 0))
+    self.hab_btn_recep = Bouton(bas, "Réceptionner", self.hab_receptionner, "principal", petit=True)
+    self.hab_btn_recep.pack(side="left", padx=(0, 8))
+    Bouton(bas, "Modifier", self.hab_modifier_commande, petit=True).pack(side="left", padx=(0, 8))
+    Bouton(bas, "Supprimer", self.hab_supprimer_commande, petit=True).pack(side="left", padx=(0, 8))
+    Bouton(bas, "Exporter pour Excel", self.hab_exporter, petit=True).pack(side="left")
+    self.hab_pied_cmd = libelle(bas, "", 9, ETEINT)
+    self.hab_pied_cmd.pack(side="right")
+    self.hab_maj_commandes()
+
+
+@methode
+def hab_aller_commandes(self, vue):
+    self.hab_vue_cmd = vue
+    if self.mode == "habillement" and self.nav_hab.actuelle == "Commandes":
+        self.hab_maj_commandes()
+    else:
+        self.aller_hab("Commandes")
+
+
+@methode
+def hab_changer_filtre(self):
+    choix = self.hab_choix_filtre.get()
+    self.hab_filtre = next((a["id"] for a in self.hab["articles"] if a["nom"] == choix), "")
+    self.hab_maj_commandes()
+
+
+@methode
+def hab_maj_commandes(self):
+    noms = {a["id"]: a["nom"] for a in self.hab["articles"]}
+    self.hab_choix_filtre["values"] = ["Tous les articles"] + [a["nom"] for a in self.hab["articles"]]
+    self.hab_choix_filtre.set(noms.get(self.hab_filtre, "Tous les articles"))
+    commandes = sorted(self.hab["commandes"], key=lambda c: c.get("date", ""), reverse=True)
+    if self.hab_filtre:
+        commandes = [c for c in commandes if c.get("articleId") == self.hab_filtre]
+    attente = [c for c in commandes if hab_recu(c) < int(c.get("qte", 0))]
+    recues = [c for c in commandes if hab_recu(c) >= int(c.get("qte", 0))]
+    for cle, (texte, n) in {"attente": ("En attente", len(attente)), "recu": ("Reçues", len(recues))}.items():
+        actif = cle == self.hab_vue_cmd
+        self.hab_btn_vues[cle].config(text=f"{texte} · {n}", bg=SURFACE if actif else CARTE, fg=ACCENT if actif else GRIS)
+    lignes = attente if self.hab_vue_cmd == "attente" else recues
+    t = self.hab_table_cmd
+    t.delete(*t.get_children())
+    for c in lignes:
+        r, q = hab_recu(c), int(c.get("qte", 0))
+        t.insert("", "end", iid=c["id"], tags=("complet" if r >= q else "partiel" if r else ""),
+                 values=(noms.get(c.get("articleId"), "Article supprimé"), c.get("taille", ""), q, hab_fr(c.get("date")),
+                         c.get("bon", ""), f"{r} / {q}", c.get("notes", "")))
+    if lignes:
+        t.selection_set(lignes[0]["id"])
+    pieces = sum(int(c.get("qte", 0)) for c in lignes)
+    vide = "Aucune commande en attente" if self.hab_vue_cmd == "attente" else "Aucune commande reçue pour l'instant"
+    self.hab_pied_cmd.config(text=f"{hab_pluriel(len(lignes), 'commande')}, {hab_pluriel(pieces, 'pièce')}" if lignes else vide)
+    (self.hab_btn_recep.pack if self.hab_vue_cmd == "attente" else self.hab_btn_recep.pack_forget)(
+        **({"side": "left", "padx": (0, 8), "before": self.hab_btn_recep.master.winfo_children()[1]} if self.hab_vue_cmd == "attente" else {}))
+
+
+@methode
+def hab_commande_choisie(self):
+    choix = self.hab_table_cmd.selection()
+    c = next((c for c in self.hab["commandes"] if choix and c["id"] == choix[0]), None)
+    if c is None:
+        self.toast("Choisis d'abord une commande dans la liste", "attention")
+    return c
+
+
+@methode
+def hab_receptionner(self):
+    c = self.hab_commande_choisie()
+    if c and hab_recu(c) < int(c["qte"]):
+        self.hab_form_reception(c)
+
+
+@methode
+def hab_modifier_commande(self):
+    c = self.hab_commande_choisie()
+    if c:
+        self.hab_form_commande(c)
+
+
+@methode
+def hab_supprimer_commande(self):
+    c = self.hab_commande_choisie()
+    if c and messagebox.askyesno("Supprimer", "Supprimer cette commande ?", parent=self.racine):
+        self.hab["commandes"] = [x for x in self.hab["commandes"] if x["id"] != c["id"]]
+        self.hab_sauver()
+        self.toast("Commande supprimée")
+
+
+# ---------- Récap ----------
+
+# ---------- Historique (e-Atal) ----------
+
+@methode
+def hab_page_historique(self, cadre):
+    haut = tk.Frame(cadre, bg=CARTE)
+    haut.pack(fill="x")
+    self.hab_btn_hist = {}
+    for cle in ("cours", "finies", "toutes"):
+        b = tk.Label(haut, text="", bg=CARTE, fg=GRIS, font=police(10), padx=12, pady=6, cursor="hand2")
+        b.pack(side="left", padx=(0, 4))
+        b.bind("<Button-1>", lambda e, k=cle: self.hab_aller_historique(k))
+        self.hab_btn_hist[cle] = b
+    Bouton(haut, "Importer d'e-Atal", self.hab_form_import, "principal", petit=True).pack(side="right")
+    self.hab_champ_cherche = champ(haut, 22)
+    self.hab_champ_cherche.pack(side="right", padx=8, ipady=3)
+    self.hab_champ_cherche.bind("<KeyRelease>", lambda e: (setattr(self, "hab_cherche", self.hab_champ_cherche.get().strip()), self.hab_maj_historique()))
+    libelle(haut, "Chercher", 9, GRIS).pack(side="right")
+    libelle(cadre, "Sur e-Atal, ouvre e-HOM > Suivi de mes demandes, fais Ctrl+A puis Ctrl+C, et colle dans « Importer ». "
+                   "Réimporter met à jour l'état et la livraison. Double-clic sur une ligne pour la modifier.",
+            9, GRIS, largeur=860).pack(fill="x", pady=(8, 6))
+    liste = tk.Frame(cadre, bg=CARTE)
+    liste.pack(fill="both", expand=True)
+    colonnes = (("num", "N° e-Atal", 100, "w"), ("saisie", "Saisie le", 80, "w"), ("objet", "Objet", 125, "w"),
+                ("agent", "Agent", 130, "w"), ("desc", "Description", 180, "w"), ("etat", "État", 110, "w"), ("livr", "Livraison", 80, "w"))
+    t = self.hab_table_hist = ttk.Treeview(liste, columns=[c[0] for c in colonnes], show="headings", height=14, selectmode="browse")
+    for cle, titre, larg, ancre in colonnes:
+        t.heading(cle, text=titre, anchor=ancre)
+        t.column(cle, width=larg, anchor=ancre, stretch=cle == "desc")
+    t.tag_configure("livree", foreground=VERT)
+    t.tag_configure("attente", foreground=ROSE)
+    t.tag_configure("refusee", foreground=ROUGE)
+    defile = ttk.Scrollbar(liste, orient="vertical", command=t.yview)
+    t.configure(yscrollcommand=defile.set)
+    defile.pack(side="right", fill="y")
+    t.pack(side="left", fill="both", expand=True)
+    t.bind("<Double-1>", lambda e: self.hab_modifier_demande())
+    bas = tk.Frame(cadre, bg=CARTE)
+    bas.pack(fill="x", pady=(10, 0))
+    Bouton(bas, "Modifier", self.hab_modifier_demande, petit=True).pack(side="left", padx=(0, 8))
+    Bouton(bas, "Supprimer", self.hab_supprimer_demande, petit=True).pack(side="left", padx=(0, 8))
+    Bouton(bas, "Exporter pour Excel", self.hab_exporter, petit=True).pack(side="left")
+    self.hab_pied_hist = libelle(bas, "", 9, ETEINT)
+    self.hab_pied_hist.pack(side="right")
+    self.hab_maj_historique()
+
+
+@methode
+def hab_aller_historique(self, vue):
+    self.hab_vue_hist = vue
+    if self.mode != "habillement" or self.nav_hab.actuelle != "Historique":
+        self.aller_hab("Historique")
+    else:
+        self.hab_maj_historique()
+
+
+@methode
+def hab_maj_historique(self):
+    demandes = self.hab.get("demandes", [])
+    en_cours = [d for d in demandes if hab_demande_en_cours(d)]
+    finies = [d for d in demandes if not hab_demande_en_cours(d)]
+    for cle, nom, n in (("cours", "En cours", len(en_cours)), ("finies", "Terminées", len(finies)), ("toutes", "Toutes", len(demandes))):
+        actif = cle == self.hab_vue_hist
+        self.hab_btn_hist[cle].config(text=f"{nom} · {n}", bg=SURFACE if actif else CARTE, fg=ACCENT if actif else GRIS)
+    lignes = {"cours": en_cours, "finies": finies, "toutes": demandes}[self.hab_vue_hist]
+    if self.hab_cherche:
+        cle = hab_sans_accents(self.hab_cherche)
+        lignes = [d for d in lignes if cle in hab_sans_accents(" ".join(str(v) for v in d.values()))]
+    t = self.hab_table_hist
+    t.delete(*t.get_children())
+    for d in lignes:
+        tag = {"Livrée": "livree", "Refusée": "refusee"}.get(d.get("livraison"), "attente" if hab_demande_en_cours(d) else "")
+        t.insert("", "end", iid=d["num"], tags=(tag,) if tag else (),
+                 values=(d["num"], hab_fr(d.get("saisie")), d.get("objet", ""), d.get("agent", ""), d.get("description", ""),
+                         d.get("etat", ""), d.get("livraison", "")))
+    livrees = sum(1 for d in demandes if d.get("livraison") == "Livrée")
+    self.hab_pied_hist.config(text=f"{hab_pluriel(len(demandes), 'demande')} · {livrees} livrée{'s' if livrees > 1 else ''} · "
+                                   f"{len(en_cours)} en cours" + (f" · import du {hab_fr(self.hab.get('import_eatal'))}" if self.hab.get("import_eatal") else ""))
+
+
+@methode
+def hab_form_import(self):
+    f, corps, boutons = self.hab_fenetre("Importer d'e-Atal", "Sur e-Atal : e-HOM > Suivi de mes demandes. Ctrl+A, Ctrl+C, puis colle ici (Ctrl+V). "
+                                                         "Fais-le pour chaque page de la liste, ou ouvre un fichier exporté.")
+    zone = tk.Text(corps, width=70, height=12, bg=CHAMP, fg=TEXTE, insertbackground=TEXTE, relief="flat", font=police(9),
+                   highlightthickness=1, highlightbackground=BORD, highlightcolor=ACCENT, wrap="word")
+    zone.pack(fill="both", expand=True)
+    zone.focus_set()
+    info = libelle(corps, "", 9, GRIS)
+    info.pack(fill="x", pady=(6, 0))
+
+    def ouvrir():
+        chemin = filedialog.askopenfilename(parent=f, title="Fichier exporté d'e-Atal",
+                                            filetypes=[("Excel, page web ou texte", "*.xlsx *.xls *.htm *.html *.csv *.txt"), ("Tous les fichiers", "*.*")])
+        if not chemin:
+            return
+        try:
+            texte = hab_texte_fichier(chemin)
+        except Exception as e:
+            journal(f"Habillement : import e-Atal impossible ({e})")
+            return messagebox.showwarning("Importer", "Ce fichier ne se lit pas (ancien format .xls ?). Utilise le copier-coller, "
+                                                       "ou enregistre-le en .xlsx depuis Excel.", parent=f)
+        zone.delete("1.0", "end")
+        zone.insert("1.0", texte)
+        info.config(text=f"{hab_pluriel(len(hab_lire_eatal(texte)), 'demande')} trouvée(s) dans le fichier", fg=CYAN)
+
+    def valider():
+        trouvees = hab_lire_eatal(zone.get("1.0", "end"))
+        if not trouvees:
+            return messagebox.showwarning("Importer", "Aucune demande trouvée (il faut les n° e-Atal qui commencent par DIH).", parent=f)
+        self.hab["demandes"], ajout, maj = hab_fusionner_demandes(self.hab.get("demandes", []), trouvees)
+        self.hab["import_eatal"] = hab_aujourdhui()
+        f.destroy()
+        self.hab_sauver()
+        self.toast(f"e-Atal : {ajout} nouvelle{'s' if ajout > 1 else ''}, {maj} mise{'s' if maj > 1 else ''} à jour")
+        self.hab_aller_historique("toutes" if ajout and not maj else self.hab_vue_hist)
+    Bouton(boutons, "Importer", valider, "principal").pack(side="right")
+    Bouton(boutons, "Annuler", f.destroy).pack(side="right", padx=8)
+    Bouton(boutons, "Ouvrir un fichier…", ouvrir, petit=True).pack(side="left")
+    self.hab_valider = valider
+    self.hab_import_ouvrir = ouvrir
+    return f, zone
+
+
+@methode
+def hab_demande_choisie(self):
+    choix = self.hab_table_hist.selection()
+    return next((d for d in self.hab.get("demandes", []) if choix and d["num"] == choix[0]), None)
+
+
+@methode
+def hab_modifier_demande(self, d=None):
+    d = d or self.hab_demande_choisie()
+    if d is None:
+        return self.toast("Choisis une demande dans la liste", "attention")
+    f, corps, boutons = self.hab_fenetre(f"Demande {d['num']}", f"N° Atal {d.get('atal') or '-'} · saisie le {hab_fr(d.get('saisie')) or '-'}")
+    objet = hab_champ(corps, "Objet", d.get("objet", ""), 24)
+    agent = hab_champ(corps, "Agent", d.get("agent", ""), 24, colonne=1)
+    etat = hab_champ(corps, "État", d.get("etat", ""), 24, ligne=1)
+    livr = hab_liste(corps, "Livraison", ["En attente", "Partielle", "Livrée", "Refusée"], d.get("livraison", "En attente"), 24, ligne=1, colonne=1)
+    desc = hab_champ(corps, "Description", d.get("description", ""), 52, ligne=2)
+    desc.grid(columnspan=2)
+
+    def valider():
+        d.update(objet=objet.get().strip(), agent=agent.get().strip(), etat=etat.get().strip(), livraison=livr.get(),
+                 description=desc.get().strip(), modif=hab_aujourdhui())
+        f.destroy()
+        self.hab_sauver()
+        self.toast("Demande modifiée")
+    Bouton(boutons, "Enregistrer", valider, "principal").pack(side="right")
+    Bouton(boutons, "Annuler", f.destroy).pack(side="right", padx=8)
+    self.hab_valider = valider
+    return f, objet, agent, etat, livr, desc
+
+
+@methode
+def hab_supprimer_demande(self):
+    d = self.hab_demande_choisie()
+    if d is None:
+        return self.toast("Choisis une demande dans la liste", "attention")
+    if messagebox.askyesno("Supprimer", f"Retirer la demande {d['num']} de l'historique ? (Elle reste sur e-Atal.)", parent=self.racine):
+        self.hab["demandes"] = [x for x in self.hab["demandes"] if x["num"] != d["num"]]
+        self.hab_sauver()
+
+
+@methode
+def hab_page_recap(self, cadre):
+    libelle(cadre, "Cycle en cours, par article et par taille", 12, TEXTE, True).pack(fill="x")
+    libelle(cadre, "Chaque article a son propre cycle : seules les commandes passées depuis son début comptent.",
+            9, GRIS).pack(fill="x", pady=(2, 8))
+    liste = tk.Frame(cadre, bg=CARTE)
+    liste.pack(fill="both", expand=True)
+    colonnes = (("article", "Article", 220, "w"), ("taille", "Taille", 80, "w"), ("dot", "Dotation", 80, "e"),
+                ("cm", "Commandé", 90, "e"), ("rc", "Reçu", 80, "e"), ("reste", "Reste", 80, "e"), ("ech", "Échéance", 110, "e"))
+    self.hab_table_recap = ttk.Treeview(liste, columns=[c[0] for c in colonnes], show="headings", height=14, selectmode="none")
+    for cle, titre, larg, ancre in colonnes:
+        self.hab_table_recap.heading(cle, text=titre, anchor=ancre)
+        self.hab_table_recap.column(cle, width=larg, anchor=ancre, stretch=cle == "article")
+    self.hab_table_recap.tag_configure("fini", foreground=VERT)
+    defile = ttk.Scrollbar(liste, orient="vertical", command=self.hab_table_recap.yview)
+    self.hab_table_recap.configure(yscrollcommand=defile.set)
+    defile.pack(side="right", fill="y")
+    self.hab_table_recap.pack(side="left", fill="both", expand=True)
+    bas = tk.Frame(cadre, bg=CARTE)
+    bas.pack(fill="x", pady=(10, 0))
+    Bouton(bas, "Exporter pour Excel", self.hab_exporter, "principal", petit=True).pack(side="left", padx=(0, 8))
+    Bouton(bas, "Copier le récap", self.hab_copier, petit=True).pack(side="left")
+    self.hab_pied_recap = libelle(bas, "", 9, ETEINT)
+    self.hab_pied_recap.pack(side="right")
+    self.hab_maj_recap()
+
+
+@methode
+def hab_maj_recap(self):
+    t = self.hab_table_recap
+    t.delete(*t.get_children())
+    for ligne in hab_lignes_recap(self.hab["articles"], self.hab["commandes"]):
+        t.insert("", "end", values=ligne, tags=("fini",) if not ligne[5] else ())
+    g = hab_global(self.hab["articles"], self.hab["commandes"])
+    self.hab_pied_recap.config(text=f"{g['rc']} / {g['tot']} pièces reçues · {g['att']} en livraison · {g['acmd']} à commander")
+
+
+@methode
+def hab_exporter(self):
+    dossier = Path.home() / "Documents"
+    chemin = filedialog.asksaveasfilename(
+        parent=self.racine, title="Exporter l'habillement pour Excel", defaultextension=".xlsx",
+        initialdir=str(dossier if dossier.exists() else Path.home()),
+        initialfile=f"habillement-{hab_aujourdhui()}.xlsx",
+        filetypes=[("Classeur Excel", "*.xlsx"), ("Fichier CSV (récap seul)", "*.csv")])
+    if not chemin:
+        return
+    try:
+        if chemin.lower().endswith(".csv"):
+            Path(chemin).write_text(hab_csv(self.hab["articles"], self.hab["commandes"]), encoding="utf-8", newline="")
+        else:
+            Path(chemin).write_bytes(hab_xlsx(hab_feuilles(self.hab["articles"], self.hab["commandes"], demandes=self.hab.get("demandes", []))))
+    except OSError as e:
+        messagebox.showerror("Export", f"Impossible d'écrire le fichier :\n{e}", parent=self.racine)
+        return
+    self.hab_dernier_export = chemin
+    self.toast("Exporté : récap, articles, commandes, réceptions et historique e-Atal" if chemin.lower().endswith(".xlsx") else "Récap exporté")
+
+
+@methode
+def hab_copier(self):
+    self.racine.clipboard_clear()
+    self.racine.clipboard_append(hab_texte(self.hab["articles"], self.hab["commandes"]))
+    self.toast("Récap copié : colle-le où tu veux (Ctrl+V)")
+
+
+# ---------- les fenêtres de saisie ----------
+
+@methode
+def hab_fenetre(self, titre, sous_titre=""):
+    """Une petite fenêtre au style de l'appli, devant la boîte. Renvoie (fenêtre, cadre à remplir, cadre des boutons)."""
+    f = tk.Toplevel(self.racine, bg=CARTE, padx=22, pady=18)
+    f.title(titre)
+    f.transient(self.racine)
+    f.resizable(False, False)
+    f.geometry(f"+{self.racine.winfo_rootx() + 300}+{self.racine.winfo_rooty() + 90}")
+    libelle(f, titre, 14, TEXTE, True).pack(fill="x")
+    if sous_titre:
+        libelle(f, sous_titre, 9, GRIS, largeur=420).pack(fill="x", pady=(2, 0))
+    corps = tk.Frame(f, bg=CARTE)
+    corps.pack(fill="x", pady=(8, 0))
+    boutons = tk.Frame(f, bg=CARTE)
+    boutons.pack(fill="x", pady=(16, 0))
+    f.bind("<Escape>", lambda e: f.destroy())
+    self.hab_fenetre_ouverte = f
+    return f, corps, boutons
+
+
+def hab_champ(parent, titre, valeur="", largeur=24, ligne=0, colonne=0):
+    libelle(parent, titre, 9, GRIS).grid(row=ligne * 2, column=colonne, sticky="w", pady=(8, 2), padx=(0, 12))
+    c = champ(parent, largeur, valeur=valeur)
+    c.grid(row=ligne * 2 + 1, column=colonne, sticky="ew", padx=(0, 12), ipady=3)
+    return c
+
+
+def hab_liste(parent, titre, valeurs, valeur="", largeur=24, ligne=0, colonne=0):
+    libelle(parent, titre, 9, GRIS).grid(row=ligne * 2, column=colonne, sticky="w", pady=(8, 2), padx=(0, 12))
+    c = ttk.Combobox(parent, state="readonly", values=list(valeurs), width=largeur - 2, font=police(10))
+    if valeur in valeurs:
+        c.set(valeur)
+    elif valeurs:
+        c.current(0)
+    c.grid(row=ligne * 2 + 1, column=colonne, sticky="ew", padx=(0, 12))
+    return c
+
+
+def hab_nombre(texte, mini=0):
+    try:
+        n = int(str(texte).strip())
+    except ValueError:
+        return None
+    return n if n >= mini else None
+
+
+@methode
+def hab_form_article(self, a=None):
+    f, corps, boutons = self.hab_fenetre("Modifier l'article" if a else "Nouvel article")
+    nom = hab_champ(corps, "Nom", a["nom"] if a else "", 40)
+    nom.grid(columnspan=2)
+    mois = hab_champ(corps, "Renouvellement (mois)", a["periodeMois"] if a else 6, 14, ligne=1)
+    debut = hab_champ(corps, "Début du cycle (JJ/MM/AAAA)", hab_fr(a["debutCycle"]) if a else hab_fr(hab_aujourdhui()), 18, ligne=1, colonne=1)
+    libelle(corps, "Dotation par taille", 9, GRIS).grid(row=4, column=0, columnspan=2, sticky="w", pady=(12, 2))
+    zone = tk.Frame(corps, bg=CARTE)
+    zone.grid(row=5, column=0, columnspan=2, sticky="ew")
+    lignes = []
+
+    def ajouter_taille(taille="", qte=""):
+        l = tk.Frame(zone, bg=CARTE)
+        l.pack(fill="x", pady=2)
+        ct, cq = champ(l, 14, valeur=taille), champ(l, 8, valeur=qte)
+        ct.pack(side="left", ipady=3)
+        cq.pack(side="left", padx=8, ipady=3)
+        paire = (l, ct, cq, taille)   # taille d'origine : si tu la renommes, ses commandes suivent
+        lignes.append(paire)
+
+        def retirer():
+            if len(lignes) > 1:
+                lignes.remove(paire)
+                l.destroy()
+        Bouton(l, "×", retirer, petit=True).pack(side="left")
+    for t in (a["tailles"] if a else [{"taille": "", "qte": ""}]):
+        ajouter_taille(t["taille"], t["qte"])
+    Bouton(corps, "Ajouter une taille", lambda: ajouter_taille(), petit=True).grid(row=6, column=0, sticky="w", pady=(6, 0))
+
+    def valider():
+        n, m, d = nom.get().strip(), hab_nombre(mois.get(), 1), hab_lire_date(debut.get())
+        tailles, renommees = [], {}
+        for _, ct, cq, origine in lignes:
+            if origine and ct.get().strip() and ct.get().strip() != origine:
+                renommees[origine] = ct.get().strip()
+            if ct.get().strip():
+                q = hab_nombre(cq.get() or 0)
+                if q is None:
+                    return messagebox.showwarning("Article", f"Quantité invalide pour la taille {ct.get().strip()}.", parent=f)
+                tailles.append({"taille": ct.get().strip(), "qte": q})
+        if not n:
+            return messagebox.showwarning("Article", "Donne un nom à l'article.", parent=f)
+        if m is None:
+            return messagebox.showwarning("Article", "Le renouvellement doit être un nombre de mois (1 ou plus).", parent=f)
+        if d is None:
+            return messagebox.showwarning("Article", "Date de début invalide. Exemple : 09/12/2026.", parent=f)
+        if not tailles:
+            return messagebox.showwarning("Article", "Ajoute au moins une taille.", parent=f)
+        if len({t["taille"] for t in tailles}) < len(tailles):
+            return messagebox.showwarning("Article", "Une même taille est écrite deux fois.", parent=f)
+        if a and renommees:
+            for c in self.hab["commandes"]:
+                if c.get("articleId") == a["id"] and c.get("taille") in renommees:
+                    c["taille"] = renommees[c["taille"]]
+        nouveau = {"id": a["id"] if a else hab_id("a"), "nom": n, "periodeMois": m, "debutCycle": d, "tailles": tailles}
+        if a:
+            self.hab["articles"] = [nouveau if x["id"] == a["id"] else x for x in self.hab["articles"]]
+        else:
+            self.hab["articles"].append(nouveau)
+        f.destroy()
+        self.hab_sauver()
+        self.toast("Article enregistré")
+
+    def supprimer():
+        if messagebox.askyesno("Supprimer", f"Supprimer « {a['nom']} » ? Ses commandes restent dans l'historique.", parent=f):
+            self.hab["articles"] = [x for x in self.hab["articles"] if x["id"] != a["id"]]
+            f.destroy()
+            self.hab_sauver()
+            self.toast("Article supprimé")
+    Bouton(boutons, "Enregistrer", valider, "principal").pack(side="right")
+    Bouton(boutons, "Annuler", f.destroy).pack(side="right", padx=8)
+    if a:
+        Bouton(boutons, "Supprimer l'article", supprimer, "danger", petit=True).pack(side="left")
+    self.hab_valider = valider
+    return f, nom, mois, debut, lignes
+
+
+@methode
+def hab_form_commande(self, c=None, article=None):
+    if not self.hab["articles"]:
+        self.toast("Ajoute d'abord un article", "attention")
+        return None
+    noms = [a["nom"] for a in self.hab["articles"]]
+    id_depart = (c or {}).get("articleId") or article or self.hab["articles"][0]["id"]
+    depart = next((a for a in self.hab["articles"] if a["id"] == id_depart), self.hab["articles"][0])
+    f, corps, boutons = self.hab_fenetre("Modifier la commande" if c else "Nouvelle commande")
+    choix_art = hab_liste(corps, "Article", noms, depart["nom"], 40)
+    choix_art.grid(columnspan=2)
+    tailles = lambda: [t["taille"] for t in next(a for a in self.hab["articles"] if a["nom"] == choix_art.get())["tailles"]]
+    choix_taille = hab_liste(corps, "Taille", tailles(), (c or {}).get("taille", ""), 16, ligne=1)
+    qte = hab_champ(corps, "Quantité", (c or {}).get("qte", 1), 16, ligne=1, colonne=1)
+    date = hab_champ(corps, "Date de commande (JJ/MM/AAAA)", hab_fr((c or {}).get("date") or hab_aujourdhui()), 16, ligne=2)
+    bon = hab_champ(corps, "N° de bon", (c or {}).get("bon", ""), 16, ligne=2, colonne=1)
+    notes = hab_champ(corps, "Notes (fournisseur, remarque)", (c or {}).get("notes", ""), 40, ligne=3)
+    notes.grid(columnspan=2)
+    receptions = []   # [(cadre, quantité, date)] : chaque livraison reste modifiable
+    if c:
+        libelle(corps, "Réceptions (quantité, date)", 9, GRIS).grid(row=8, column=0, columnspan=2, sticky="w", pady=(12, 2))
+        zone_rec = tk.Frame(corps, bg=CARTE)
+        zone_rec.grid(row=9, column=0, columnspan=2, sticky="ew")
+
+        def ajouter_reception(q="", d=""):
+            l = tk.Frame(zone_rec, bg=CARTE)
+            l.pack(fill="x", pady=2)
+            cq, cd = champ(l, 8, valeur=q), champ(l, 14, valeur=d)
+            cq.pack(side="left", ipady=3)
+            cd.pack(side="left", padx=8, ipady=3)
+            ligne = (l, cq, cd)
+            receptions.append(ligne)
+
+            def retirer():
+                receptions.remove(ligne)
+                l.destroy()
+            Bouton(l, "×", retirer, petit=True).pack(side="left")
+        for x in c.get("receptions", []):
+            ajouter_reception(x.get("qte", ""), hab_fr(x.get("date")))
+        Bouton(corps, "Ajouter une réception", lambda: ajouter_reception("", hab_fr(hab_aujourdhui())), petit=True).grid(
+            row=10, column=0, sticky="w", pady=(6, 0))
+
+    def article_change(_e=None):
+        choix_taille["values"] = tailles()
+        choix_taille.current(0) if tailles() else choix_taille.set("")
+    choix_art.bind("<<ComboboxSelected>>", article_change)
+
+    def valider():
+        q, d = hab_nombre(qte.get(), 1), hab_lire_date(date.get())
+        if q is None:
+            return messagebox.showwarning("Commande", "La quantité doit être un nombre (1 ou plus).", parent=f)
+        if d is None:
+            return messagebox.showwarning("Commande", "Date invalide. Exemple : 09/12/2026.", parent=f)
+        if not choix_taille.get():
+            return messagebox.showwarning("Commande", "Choisis une taille.", parent=f)
+        recues = []
+        for _, cq, cd in receptions:
+            if not cq.get().strip() and not cd.get().strip():
+                continue
+            rq, rd = hab_nombre(cq.get(), 1), hab_lire_date(cd.get())
+            if rq is None or rd is None:
+                return messagebox.showwarning("Commande", "Une réception est mal remplie (quantité 1 ou plus, date JJ/MM/AAAA).", parent=f)
+            recues.append({"qte": rq, "date": rd})
+        if sum(x["qte"] for x in recues) > q:
+            return messagebox.showwarning("Commande", f"Les réceptions dépassent la quantité commandée ({q}).", parent=f)
+        a = next(a for a in self.hab["articles"] if a["nom"] == choix_art.get())
+        nouvelle = {"id": c["id"] if c else hab_id("c"), "articleId": a["id"], "taille": choix_taille.get(), "qte": q,
+                    "date": d, "bon": bon.get().strip(), "notes": notes.get().strip(),
+                    "receptions": recues if c else []}
+        if c:
+            self.hab["commandes"] = [nouvelle if x["id"] == c["id"] else x for x in self.hab["commandes"]]
+        else:
+            self.hab["commandes"].append(nouvelle)
+        f.destroy()
+        self.hab_sauver()
+        self.toast("Commande enregistrée")
+    Bouton(boutons, "Enregistrer", valider, "principal").pack(side="right")
+    Bouton(boutons, "Annuler", f.destroy).pack(side="right", padx=8)
+    self.hab_valider = valider
+    self.hab_receptions_form = receptions
+    return f, choix_art, choix_taille, qte, date, bon, notes
+
+
+@methode
+def hab_form_reste(self, id_article):
+    """« Commander le reste » : une quantité par taille pas encore commandée, un seul n° de bon."""
+    a = next((a for a in self.hab["articles"] if a["id"] == id_article), None)
+    if a is None:
+        return None
+    manque = [t for t in hab_stats(a, self.hab["commandes"])["t"] if t["acmd"]]
+    if not manque:
+        self.toast("Tout est déjà commandé pour ce cycle")
+        return None
+    f, corps, boutons = self.hab_fenetre(f"Commander le reste · {a['nom']}", "Une ligne par taille, ajuste les quantités si besoin.")
+    champs = []
+    for i, t in enumerate(manque):
+        champs.append((t["taille"], hab_champ(corps, f"Taille {t['taille']}", t["acmd"], 10, ligne=i // 3, colonne=i % 3)))
+    bas = len(manque) // 3 + 1
+    date = hab_champ(corps, "Date (JJ/MM/AAAA)", hab_fr(hab_aujourdhui()), 14, ligne=bas)
+    bon = hab_champ(corps, "N° de bon", "", 14, ligne=bas, colonne=1)
+
+    def valider():
+        d = hab_lire_date(date.get())
+        if d is None:
+            return messagebox.showwarning("Commande", "Date invalide. Exemple : 09/12/2026.", parent=f)
+        quantites = [(taille, hab_nombre(c.get() or 0)) for taille, c in champs]
+        if any(q is None for _, q in quantites):
+            return messagebox.showwarning("Commande", "Les quantités doivent être des nombres.", parent=f)
+        n = 0
+        for taille, q in quantites:
+            if q > 0:
+                self.hab["commandes"].append({"id": hab_id("c"), "articleId": a["id"], "taille": taille, "qte": q,
+                                              "date": d, "bon": bon.get().strip(), "notes": "", "receptions": []})
+                n += 1
+        f.destroy()
+        if n:
+            self.hab_sauver()
+            self.toast(f"{hab_pluriel(n, 'commande')} enregistrée{'s' if n > 1 else ''}")
+    Bouton(boutons, "Commander", valider, "principal").pack(side="right")
+    Bouton(boutons, "Annuler", f.destroy).pack(side="right", padx=8)
+    self.hab_valider = valider
+    return f, champs, date, bon
+
+
+@methode
+def hab_form_reception(self, c):
+    reste = int(c["qte"]) - hab_recu(c)
+    f, corps, boutons = self.hab_fenetre("Réceptionner", f"Taille {c['taille']} · {hab_pluriel(reste, 'pièce')} attendue{'s' if reste > 1 else ''}")
+    qte = hab_champ(corps, "Quantité reçue", reste, 14)
+    date = hab_champ(corps, "Date de réception (JJ/MM/AAAA)", hab_fr(hab_aujourdhui()), 18, colonne=1)
+
+    def valider():
+        q, d = hab_nombre(qte.get(), 1), hab_lire_date(date.get())
+        if q is None or q > reste:
+            return messagebox.showwarning("Réception", f"La quantité reçue va de 1 à {reste}.", parent=f)
+        if d is None:
+            return messagebox.showwarning("Réception", "Date invalide. Exemple : 09/12/2026.", parent=f)
+        c.setdefault("receptions", []).append({"qte": q, "date": d})
+        f.destroy()
+        self.hab_sauver()
+        self.toast("Réception notée" if q == reste else f"Réception partielle notée : {reste - q} encore attendue{'s' if reste - q > 1 else ''}")
+    Bouton(boutons, "Réceptionner", valider, "principal").pack(side="right")
+    Bouton(boutons, "Annuler", f.destroy).pack(side="right", padx=8)
+    self.hab_valider = valider
+    return f, qte, date
 
 
 # =============================================================
