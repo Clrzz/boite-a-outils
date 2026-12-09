@@ -1,6 +1,6 @@
 {
-  "version": "3.7.1",
+  "version": "3.7.2",
   "plugin": "1.4.9",
-  "notes": "Correctifs : la recherche (Ctrl+K) marche en plein écran, et Habillement > Historique lit maintenant l'export Excel d'e-Atal (« Editions », .xlsx ou .xls) avec « Ouvrir un fichier… ».",
-  "sha256": "7023b8adf4ffa2985e62d7255392b77fe1f893c865dd70b75da90109aa088e73"
+  "notes": "Nouveau bouton « Mettre à jour » en bas du menu de gauche : un clic, la boîte cherche et installe la dernière version. Aussi dans le clic droit sur l'icône près de l'horloge.",
+  "sha256": "e2c7faa7d74d4dd00053fa247893a26afc095142ce324ddda4a1fb6bffd39ede"
 }

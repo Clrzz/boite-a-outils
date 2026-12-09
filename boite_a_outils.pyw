@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.7.1"
+VERSION = "3.7.2"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -2142,6 +2142,10 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.7.2", "Mettre à jour en un clic", [
+        "Nouveau bouton « Mettre à jour » en bas du menu de gauche (Toolbox et Habillement) : un clic, et la boîte cherche et installe la dernière version",
+        "Aussi dans le menu de l'icône près de l'horloge (clic droit > Mettre à jour la boîte)",
+    ]),
     ("3.7.1", "Recherche en plein écran, export e-Atal", [
         "La recherche (Ctrl+K) marche aussi quand la boîte est en plein écran",
         "Habillement > Historique : « Ouvrir un fichier… » lit maintenant l'export Excel d'e-Atal (.xls)",
@@ -2358,7 +2362,7 @@ class BoiteAOutils:
         page("sliders-horizontal", "Profils", "Un clic pour passer le PC en mode Jeu, Travail ou Silence", self.page_profils, carte=False)
         nav.groupe("Entretenir")
         page("wrench", "Entretien", "Faire de la place, ranger tes fichiers, voir ce qui se lance au démarrage", self.page_entretien, carte=False)
-        tk.Label(self.menu_toolbox, text=f"v{VERSION}", bg=MENU, fg=ETEINT, font=police(8), anchor="w").pack(side="bottom", fill="x", padx=23, pady=(4, 12), before=nav.pages[0][2])
+        self.ligne_version(self.menu_toolbox).pack(side="bottom", fill="x", padx=(17, 12), pady=(4, 10), before=nav.pages[0][2])
         nav.quand_change = self.page_changee
         self.preparer_habillement(menu, zone, titre, sous_titre)   # le 2e espace, caché tant qu'on ne l'ouvre pas
         self.aller_a("Accueil")
@@ -2910,6 +2914,7 @@ class BoiteAOutils:
             pystray.MenuItem("Couper / réactiver le micro", lambda: envoyer("micro_basculer")),
             pystray.MenuItem("Mini-fenêtre", lambda: envoyer("mini")),
             pystray.MenuItem("Écrans en veille", lambda: eteindre_ecrans()),
+            pystray.MenuItem("Mettre à jour la boîte", lambda: envoyer("maj")),
             pystray.MenuItem("Quitter", lambda: envoyer("quitter")),
         )
         try:
@@ -2934,6 +2939,8 @@ class BoiteAOutils:
                     self.basculer_micro()
                 elif ordre == "mini":
                     self.basculer_mini()
+                elif ordre == "maj":
+                    self.mettre_a_jour_maintenant()
                 elif isinstance(ordre, tuple) and ordre[0] == "profil":
                     self.activer_profil(ordre[1])
                 elif isinstance(ordre, tuple) and ordre[0] == "micro":
@@ -3009,6 +3016,42 @@ class BoiteAOutils:
                 self.toast(f"Tu as déjà la dernière version (v{VERSION})")
             if not a_la_main:
                 self.racine.after(3600 * 1000, self.verifier_maj_appli)   # toutes les heures
+        self.en_fond(chercher_maj, ensuite)
+
+    def ligne_version(self, parent):
+        """En bas du menu : la version, et un bouton « Mettre à jour » toujours là (un clic : vérifie et installe)."""
+        ligne = tk.Frame(parent, bg=MENU)
+        tk.Label(ligne, text=f"v{VERSION}", bg=MENU, fg=ETEINT, font=police(8)).pack(side="left", padx=(6, 0))
+        bouton = tk.Label(ligne, text=" Mettre à jour", image=icone("refresh-cw", GRIS, 14), compound="left", bg=MENU, fg=GRIS,
+                          font=police(9), cursor="hand2", padx=6, pady=3)
+        bouton.pack(side="right")
+        bouton.bind("<Enter>", lambda e: bouton.config(bg=SURFACE, fg=TEXTE))
+        bouton.bind("<Leave>", lambda e: bouton.config(bg=MENU, fg=GRIS))
+        bouton.bind("<Button-1>", lambda e: self.mettre_a_jour_maintenant())
+        Bulle(bouton, "Cherche la dernière version et l'installe tout de suite (la boîte redémarre toute seule)")
+        self.boutons_maj = getattr(self, "boutons_maj", []) + [bouton]
+        return ligne
+
+    def mettre_a_jour_maintenant(self):
+        """Le bouton « Mettre à jour » : pas de question, on cherche et on installe s'il y a mieux."""
+        if getattr(self, "maj_en_cours", False):
+            return
+        self.maj_en_cours = True
+        for b in getattr(self, "boutons_maj", []):
+            b.config(text=" Recherche…")
+        self.toast("Recherche d'une mise à jour…", "info")
+
+        def ensuite(infos):
+            self.maj_en_cours = False
+            for b in getattr(self, "boutons_maj", []):
+                b.config(text=" Mettre à jour")
+            if isinstance(infos, dict):
+                self.maj_dispo = infos
+                self.toast(f"Installation de la v{infos['version']}, la boîte redémarre…")
+                journal(f"Mise à jour v{infos['version']} lancée avec le bouton « Mettre à jour »")
+                self.lancer_maj_appli(sans_question=True)
+            else:
+                self.toast(f"Tu as déjà la dernière version (v{VERSION})")
         self.en_fond(chercher_maj, ensuite)
 
     def lancer_maj_appli(self, sans_question=False):
@@ -7386,8 +7429,7 @@ def preparer_habillement(self, menu, zone, titre, sous_titre):
     page("clock", "Historique", "Tes demandes e-Atal passées et en cours, avec leur livraison", self.hab_page_historique)
     nav.groupe("Bilan")
     page("chart-column", "Récap", "Le bilan du cycle en cours, à exporter pour Excel ou copier", self.hab_page_recap)
-    tk.Label(self.menu_hab, text=f"v{VERSION}", bg=MENU, fg=ETEINT, font=police(8), anchor="w").pack(
-        side="bottom", fill="x", padx=23, pady=(4, 12))
+    self.ligne_version(self.menu_hab).pack(side="bottom", fill="x", padx=(17, 12), pady=(4, 10))
     nav.quand_change = lambda nom: (self.fermer_flottants(), self.hab_rafraichir())
     self.racine.after(3000, self.verifier_echeances_habillement)
 
