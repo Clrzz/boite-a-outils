@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.8.1"
+VERSION = "3.8.2"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -2142,6 +2142,11 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.8.2", "Commandes liées à e-Atal", [
+        "Commandes > « Demandes e-Atal en cours » : tes demandes pas encore livrées sont là, plus dans l'Historique (qui ne garde que les passées)",
+        "« Faire la commande » sur une demande : la commande est créée avec son n° DIH. Tu peux aussi choisir le DIH dans n'importe quelle commande",
+        "Quand e-Atal dit « Livrée » au prochain import, la commande liée est réceptionnée toute seule (et l'article va dans la fiche de l'agent)",
+    ]),
     ("3.8.1", "Commander pour un agent", [
         "Nouvelle commande : choisis « Pour » un agent, puis l'article du catalogue et sa taille. La dotation collective (surpantalons) reste à part",
         "Bouton « Commander » dans la fiche d'un agent, et ses commandes en attente y sont listées",
@@ -7101,13 +7106,13 @@ def hab_feuilles(articles, commandes, aujourdhui=None, demandes=(), agents=(), c
         st = hab_stats(a, commandes, aujourdhui)
         for t in a.get("tailles", []):
             articles_l.append([a["nom"], int(a["periodeMois"]), hab_fr(a["debutCycle"]), hab_fr(st["ech"]), st["etat"], t["taille"], int(t["qte"])])
-    cmd_l = [["Date", "Article", "Taille", "Quantité", "N° de bon", "Reçu", "Reste", "État", "Notes", "Pour"]]
+    cmd_l = [["Date", "Article", "Taille", "Quantité", "N° de bon", "Reçu", "Reste", "État", "Notes", "Pour", "N° e-Atal", "État e-Atal"]]
     rec_l = [["Date de réception", "Article", "Taille", "Quantité reçue", "N° de bon", "Commandé le", "Pour"]]
     for c in sorted(commandes, key=lambda c: c.get("date", "")):
         q, r = int(c.get("qte", 0)), hab_recu(c)
         cmd_l.append([hab_fr(c.get("date")), hab_nom_commande(c, noms), c.get("taille", ""), q,
                       c.get("bon", ""), r, max(q - r, 0), "Reçue" if r >= q else ("Partielle" if r else "En attente"), c.get("notes", ""),
-                      c.get("agent") or "Dotation collective"])
+                      c.get("agent") or "Dotation collective", c.get("dih", ""), hab_etat_eatal(c, demandes)])
         for x in c.get("receptions", []):
             rec_l.append([hab_fr(x.get("date")), hab_nom_commande(c, noms), c.get("taille", ""),
                           int(x.get("qte", 0)), c.get("bon", ""), hab_fr(c.get("date")), c.get("agent") or "Dotation collective"])
@@ -7566,6 +7571,34 @@ def hab_fusionner_demandes(anciennes, nouvelles):
     return sorted(par_num.values(), key=lambda d: (d.get("saisie", ""), d.get("num", "")), reverse=True), ajout, maj
 
 
+def hab_lire_dih(texte):
+    m = re.search(r"DIH\s*\d{5,}", str(texte or ""), re.I)
+    return re.sub(r"\s", "", m.group(0)).upper() if m else ""
+
+
+def hab_suivre_eatal(hab):
+    """Les commandes liées à une demande e-Atal (n° DIH) : livrée sur e-Atal -> réception notée toute seule.
+    Renvoie le nombre de commandes réceptionnées ainsi."""
+    par_num = {d.get("num"): d for d in hab.get("demandes", [])}
+    n = 0
+    for c in hab.get("commandes", []):
+        d = par_num.get(c.get("dih"))
+        reste = int(c.get("qte", 0)) - hab_recu(c)
+        if d is None or reste <= 0 or c.get("recu_eatal") or d.get("livraison") != "Livrée":
+            continue
+        c.setdefault("receptions", []).append({"qte": reste, "date": d.get("modif") or hab_aujourdhui(), "eatal": True})
+        c["recu_eatal"] = True
+        n += 1
+    return n
+
+
+def hab_etat_eatal(c, demandes):
+    d = next((d for d in demandes if c.get("dih") and d.get("num") == c["dih"]), None)
+    if d is None:
+        return ""
+    return d.get("livraison") or d.get("etat") or "Liée"
+
+
 def hab_demande_en_cours(d):
     return d.get("livraison") in ("En attente", "Partielle", "") and d.get("etat") not in ("Clôturée", "Annulée", "Refusée")
 
@@ -7601,7 +7634,7 @@ def preparer_habillement(self, menu, zone, titre, sous_titre):
                 "catalogue": list(donnees.get("catalogue", []))}
     self.hab_cat_choisi = None
     self.hab_vue_agents, self.hab_cherche_agent, self.hab_agent_choisi = "agents", "", None
-    self.hab_vue_hist, self.hab_cherche = "cours", ""
+    self.hab_vue_hist, self.hab_cherche = "finies", ""
     self.hab_vue_cmd, self.hab_filtre = "attente", ""
     self.menu_hab = tk.Frame(menu, bg=MENU)   # caché tant qu'on reste dans la Toolbox
     nav = self.nav_hab = Navigation(self.menu_hab, zone, titre, sous_titre)
@@ -7664,6 +7697,7 @@ def aller_hab(self, nom):
 
 @methode
 def hab_sauver(self):
+    hab_suivre_eatal(self.hab)
     hab_remettre_aux_agents(self.hab)
     ecrire_json(FICHIER_HABILLEMENT, self.hab)
     self.hab_rafraichir()
@@ -7800,7 +7834,7 @@ def hab_maj_accueil(self):
     for niveau, texte, bouton, (quoi, *arg) in points:
         action = {"articles": lambda: self.aller_hab("Articles"),
                   "commandes": lambda: self.hab_aller_commandes("attente"),
-                  "historique": lambda: self.hab_aller_historique("cours"),
+                  "historique": lambda: self.hab_aller_commandes("eatal"),
                   "reste": lambda i=(arg[0] if arg else None): self.hab_form_reste(i)}[quoi]
         ligne_etat(self.hab_cadre_a_faire, niveau, texte, "", bouton, action)
 
@@ -7910,7 +7944,7 @@ def hab_page_commandes(self, cadre):
     haut = tk.Frame(cadre, bg=CARTE)
     haut.pack(fill="x")
     self.hab_btn_vues = {}
-    for cle in ("attente", "recu"):
+    for cle in ("attente", "recu", "eatal"):
         b = tk.Label(haut, text="", bg=CARTE, fg=GRIS, font=police(10), padx=12, pady=6, cursor="hand2")
         b.pack(side="left", padx=(0, 4))
         b.bind("<Button-1>", lambda e, k=cle: self.hab_aller_commandes(k))
@@ -7919,23 +7953,18 @@ def hab_page_commandes(self, cadre):
     self.hab_choix_filtre = ttk.Combobox(haut, state="readonly", width=24, font=police(10))
     self.hab_choix_filtre.pack(side="right", padx=8)
     self.hab_choix_filtre.bind("<<ComboboxSelected>>", lambda e: self.hab_changer_filtre())
-    libelle(cadre, "Une ligne par taille commandée. « Réceptionner » note une livraison, même partielle (double-clic aussi).",
-            9, GRIS).pack(fill="x", pady=(8, 6))
+    self.hab_aide_cmd = libelle(cadre, "", 9, GRIS, largeur=860)
+    self.hab_aide_cmd.pack(fill="x", pady=(8, 6))
     liste = tk.Frame(cadre, bg=CARTE)
     liste.pack(fill="both", expand=True)
-    colonnes = (("article", "Article", 200, "w"), ("pour", "Pour", 140, "w"), ("taille", "Taille", 70, "w"), ("qte", "Qté", 50, "e"),
-                ("date", "Commandé le", 100, "w"), ("bon", "N° bon", 100, "w"), ("recu", "Reçu", 60, "e"), ("notes", "Notes", 140, "w"))
-    self.hab_table_cmd = ttk.Treeview(liste, columns=[c[0] for c in colonnes], show="headings", height=12, selectmode="browse")
-    for cle, titre, larg, ancre in colonnes:
-        self.hab_table_cmd.heading(cle, text=titre, anchor=ancre)
-        self.hab_table_cmd.column(cle, width=larg, anchor=ancre, stretch=cle in ("article", "notes"))
+    self.hab_table_cmd = ttk.Treeview(liste, show="headings", height=12, selectmode="browse")
     self.hab_table_cmd.tag_configure("partiel", foreground=ORANGE)
     self.hab_table_cmd.tag_configure("complet", foreground=VERT)
     defile = ttk.Scrollbar(liste, orient="vertical", command=self.hab_table_cmd.yview)
     self.hab_table_cmd.configure(yscrollcommand=defile.set)
     defile.pack(side="right", fill="y")
     self.hab_table_cmd.pack(side="left", fill="both", expand=True)
-    self.hab_table_cmd.bind("<Double-1>", lambda e: self.hab_receptionner())
+    self.hab_table_cmd.bind("<Double-1>", lambda e: self.hab_modifier_commande() if self.hab_vue_cmd == "eatal" else self.hab_receptionner())
     bas = tk.Frame(cadre, bg=CARTE)
     bas.pack(fill="x", pady=(10, 0))
     self.hab_btn_recep = Bouton(bas, "Réceptionner", self.hab_receptionner, "principal", petit=True)
@@ -7943,6 +7972,8 @@ def hab_page_commandes(self, cadre):
     Bouton(bas, "Modifier", self.hab_modifier_commande, petit=True).pack(side="left", padx=(0, 8))
     Bouton(bas, "Supprimer", self.hab_supprimer_commande, petit=True).pack(side="left", padx=(0, 8))
     Bouton(bas, "Exporter pour Excel", self.hab_exporter, petit=True).pack(side="left")
+    self.hab_btn_lier = Bouton(bas, "Faire la commande", self.hab_commander_demande, "principal", petit=True)
+    self.hab_btn_import_cmd = Bouton(bas, "Importer d'e-Atal", self.hab_form_import, petit=True)
     self.hab_pied_cmd = libelle(bas, "", 9, ETEINT)
     self.hab_pied_cmd.pack(side="right")
     self.hab_maj_commandes()
@@ -7980,17 +8011,41 @@ def hab_maj_commandes(self):
         commandes = [c for c in commandes if c.get("articleId") == self.hab_filtre]
     attente = [c for c in commandes if hab_recu(c) < int(c.get("qte", 0))]
     recues = [c for c in commandes if hab_recu(c) >= int(c.get("qte", 0))]
-    for cle, (texte, n) in {"attente": ("En attente", len(attente)), "recu": ("Reçues", len(recues))}.items():
+    dem_cours = [d for d in self.hab.get("demandes", []) if hab_demande_en_cours(d)]
+    for cle, (texte, n) in {"attente": ("En attente", len(attente)), "recu": ("Reçues", len(recues)),
+                            "eatal": ("Demandes e-Atal en cours", len(dem_cours))}.items():
         actif = cle == self.hab_vue_cmd
         self.hab_btn_vues[cle].config(text=f"{texte} · {n}", bg=SURFACE if actif else CARTE, fg=ACCENT if actif else GRIS)
-    lignes = attente if self.hab_vue_cmd == "attente" else recues
     t = self.hab_table_cmd
     t.delete(*t.get_children())
+    eatal = self.hab_vue_cmd == "eatal"
+    for b in (self.hab_btn_lier, self.hab_btn_import_cmd):
+        b.pack(side="left", padx=(8, 0)) if eatal else b.pack_forget()
+    if eatal:
+        self.hab_aide_cmd.config(text="Tes demandes e-Atal pas encore livrées. « Faire la commande » crée la commande liée à son n° DIH : "
+                                      "quand e-Atal la dira livrée (au prochain import), elle sera réceptionnée toute seule.")
+        self.hab_colonnes(t, (("num", "N° e-Atal", 100, "w"), ("saisie", "Saisie le", 80, "w"), ("objet", "Objet", 170, "w"),
+                              ("agent", "Agent", 140, "w"), ("etat", "État", 110, "w"), ("livr", "Livraison", 90, "w"), ("cmd", "Commande", 90, "w")))
+        liees = {c.get("dih") for c in self.hab["commandes"] if c.get("dih")}
+        for d in dem_cours:
+            t.insert("", "end", iid="dem:" + d["num"], tags=("partiel",),
+                     values=(d["num"], hab_fr(d.get("saisie")), d.get("objet", ""), d.get("agent", ""), d.get("etat", ""),
+                             d.get("livraison", ""), "Faite" if d["num"] in liees else "À faire"))
+        if dem_cours:
+            t.selection_set("dem:" + dem_cours[0]["num"])
+        self.hab_pied_cmd.config(text=f"{hab_pluriel(len(dem_cours), 'demande')} en cours" if dem_cours else "Aucune demande e-Atal en cours")
+        self.hab_btn_recep.pack_forget()
+        return
+    self.hab_aide_cmd.config(text="Une ligne par taille commandée. « Réceptionner » note une livraison, même partielle (double-clic aussi).")
+    self.hab_colonnes(t, (("article", "Article", 200, "w"), ("pour", "Pour", 140, "w"), ("taille", "Taille", 70, "w"), ("qte", "Qté", 50, "e"),
+                          ("date", "Commandé le", 96, "w"), ("bon", "N° bon / DIH", 110, "w"), ("recu", "Reçu", 56, "e"),
+                          ("eatal", "e-Atal", 90, "w"), ("notes", "Notes", 110, "w")))
+    lignes = attente if self.hab_vue_cmd == "attente" else recues
     for c in lignes:
         r, q = hab_recu(c), int(c.get("qte", 0))
         t.insert("", "end", iid=c["id"], tags=("complet" if r >= q else "partiel" if r else ""),
                  values=(hab_nom_commande(c, noms), c.get("agent") or "Collectif", c.get("taille", ""), q, hab_fr(c.get("date")),
-                         c.get("bon", ""), f"{r} / {q}", c.get("notes", "")))
+                         c.get("bon") or c.get("dih", ""), f"{r} / {q}", hab_etat_eatal(c, self.hab.get("demandes", [])), c.get("notes", "")))
     if lignes:
         t.selection_set(lignes[0]["id"])
     pieces = sum(int(c.get("qte", 0)) for c in lignes)
@@ -8010,6 +8065,29 @@ def hab_commande_choisie(self):
 
 
 @methode
+def hab_demande_cmd(self):
+    choix = self.hab_table_cmd.selection()
+    num = choix[0][4:] if choix and choix[0].startswith("dem:") else ""
+    return next((d for d in self.hab.get("demandes", []) if num and d["num"] == num), None)
+
+
+@methode
+def hab_commander_demande(self):
+    """Crée la commande liée à la demande e-Atal choisie (n° DIH et agent déjà remplis)."""
+    d = self.hab_demande_cmd()
+    if d is None:
+        return self.toast("Choisis une demande dans la liste", "attention")
+    agent = next((a["nom"] for a in self.hab.get("agents", []) if d.get("agent") and hab_sans_accents(a["nom"]) == hab_sans_accents(d["agent"])), None)
+    res = self.hab_form_commande(agent=agent)
+    if res:
+        self.hab_choix_dih.set(next((x for x in self.hab_choix_dih["values"] if x.startswith(d["num"])), d["num"]))
+        notes = res[6]
+        if d.get("description") and not notes.get():
+            notes.insert(0, d["description"])
+    return res
+
+
+@methode
 def hab_receptionner(self):
     c = self.hab_commande_choisie()
     if c and hab_recu(c) < int(c["qte"]):
@@ -8018,6 +8096,9 @@ def hab_receptionner(self):
 
 @methode
 def hab_modifier_commande(self):
+    if self.hab_vue_cmd == "eatal":
+        d = self.hab_demande_cmd()
+        return d and self.hab_modifier_demande(d)
     c = self.hab_commande_choisie()
     if c:
         self.hab_form_commande(c)
@@ -8025,6 +8106,9 @@ def hab_modifier_commande(self):
 
 @methode
 def hab_supprimer_commande(self):
+    if self.hab_vue_cmd == "eatal":
+        d = self.hab_demande_cmd()
+        return d and self.hab_supprimer_demande(d)
     c = self.hab_commande_choisie()
     if c and messagebox.askyesno("Supprimer", "Supprimer cette commande ?", parent=self.racine):
         self.hab["commandes"] = [x for x in self.hab["commandes"] if x["id"] != c["id"]]
@@ -8398,7 +8482,7 @@ def hab_page_historique(self, cadre):
     haut = tk.Frame(cadre, bg=CARTE)
     haut.pack(fill="x")
     self.hab_btn_hist = {}
-    for cle in ("cours", "finies", "toutes"):
+    for cle in ("finies",):   # les demandes en cours sont dans Commandes > Demandes e-Atal
         b = tk.Label(haut, text="", bg=CARTE, fg=GRIS, font=police(10), padx=12, pady=6, cursor="hand2")
         b.pack(side="left", padx=(0, 4))
         b.bind("<Button-1>", lambda e, k=cle: self.hab_aller_historique(k))
@@ -8409,7 +8493,7 @@ def hab_page_historique(self, cadre):
     self.hab_champ_cherche.bind("<KeyRelease>", lambda e: (setattr(self, "hab_cherche", self.hab_champ_cherche.get().strip()), self.hab_maj_historique()))
     libelle(haut, "Chercher", 9, GRIS).pack(side="right")
     libelle(cadre, "Sur e-Atal (e-HOM > Suivi de mes demandes) : exporte la liste en Excel avec « Editions », puis « Importer d'e-Atal » > "
-                   "« Ouvrir un fichier… ». Le copier-coller de la page marche aussi. Réimporter met à jour l'état. Double-clic pour modifier.",
+                   "« Ouvrir un fichier… ». Ici, tes demandes terminées ; celles en cours sont dans Commandes > Demandes e-Atal. Double-clic pour modifier.",
             9, GRIS, largeur=860).pack(fill="x", pady=(8, 6))
     liste = tk.Frame(cadre, bg=CARTE)
     liste.pack(fill="both", expand=True)
@@ -8439,7 +8523,9 @@ def hab_page_historique(self, cadre):
 
 @methode
 def hab_aller_historique(self, vue):
-    self.hab_vue_hist = vue
+    if vue == "cours":   # les demandes en cours vivent dans Commandes
+        return self.hab_aller_commandes("eatal")
+    self.hab_vue_hist = "finies"
     if self.mode != "habillement" or self.nav_hab.actuelle != "Historique":
         self.aller_hab("Historique")
     else:
@@ -8451,10 +8537,8 @@ def hab_maj_historique(self):
     demandes = self.hab.get("demandes", [])
     en_cours = [d for d in demandes if hab_demande_en_cours(d)]
     finies = [d for d in demandes if not hab_demande_en_cours(d)]
-    for cle, nom, n in (("cours", "En cours", len(en_cours)), ("finies", "Terminées", len(finies)), ("toutes", "Toutes", len(demandes))):
-        actif = cle == self.hab_vue_hist
-        self.hab_btn_hist[cle].config(text=f"{nom} · {n}", bg=SURFACE if actif else CARTE, fg=ACCENT if actif else GRIS)
-    lignes = {"cours": en_cours, "finies": finies, "toutes": demandes}[self.hab_vue_hist]
+    self.hab_btn_hist["finies"].config(text=f"Passées · {len(finies)}", bg=SURFACE, fg=ACCENT)
+    lignes = finies
     if self.hab_cherche:
         cle = hab_sans_accents(self.hab_cherche)
         lignes = [d for d in lignes if cle in hab_sans_accents(" ".join(str(v) for v in d.values()))]
@@ -8508,10 +8592,15 @@ def hab_form_import(self):
     def importer(trouvees):
         self.hab["demandes"], ajout, maj = hab_fusionner_demandes(self.hab.get("demandes", []), trouvees)
         self.hab["import_eatal"] = hab_aujourdhui()
+        recues = hab_suivre_eatal(self.hab)
         f.destroy()
         self.hab_sauver()
-        self.toast(f"e-Atal : {ajout} nouvelle{'s' if ajout > 1 else ''}, {maj} mise{'s' if maj > 1 else ''} à jour")
-        self.hab_aller_historique("toutes" if ajout and not maj else self.hab_vue_hist)
+        self.toast(f"e-Atal : {ajout} nouvelle{'s' if ajout > 1 else ''}, {maj} mise{'s' if maj > 1 else ''} à jour"
+                   + (f", {hab_pluriel(recues, 'commande')} livrée{'s' if recues > 1 else ''}" if recues else ""))
+        if self.mode == "habillement" and self.nav_hab.actuelle == "Commandes":
+            self.hab_maj_commandes()
+        else:
+            self.hab_aller_historique("finies")
     Bouton(boutons, "Importer", valider, "principal").pack(side="right")
     Bouton(boutons, "Annuler", f.destroy).pack(side="right", padx=8)
     Bouton(boutons, "Ouvrir un fichier…", ouvrir, petit=True).pack(side="left")
@@ -8552,8 +8641,8 @@ def hab_modifier_demande(self, d=None):
 
 
 @methode
-def hab_supprimer_demande(self):
-    d = self.hab_demande_choisie()
+def hab_supprimer_demande(self, d=None):
+    d = d or self.hab_demande_choisie()
     if d is None:
         return self.toast("Choisis une demande dans la liste", "attention")
     if messagebox.askyesno("Supprimer", f"Retirer la demande {d['num']} de l'historique ? (Elle reste sur e-Atal.)", parent=self.racine):
@@ -8801,11 +8890,18 @@ def hab_form_commande(self, c=None, article=None, agent=None):
     bon = hab_champ(corps, "N° de bon", (c or {}).get("bon", ""), 16, ligne=3, colonne=1)
     notes = hab_champ(corps, "Notes (fournisseur, remarque)", (c or {}).get("notes", ""), 40, ligne=4)
     notes.grid(columnspan=2)
+    # le n° DIH de la demande e-Atal : choisis-la dans tes demandes importées, ou tape le n°
+    demandes = sorted(self.hab.get("demandes", []), key=lambda d: (hab_demande_en_cours(d), d.get("saisie", "")), reverse=True)
+    choix_dem = [" · ".join(v for v in (d["num"], hab_fr(d.get("saisie")), d.get("objet", ""), d.get("agent", "")) if v) for d in demandes]
+    libelle(corps, "Demande e-Atal (n° DIH)", 9, GRIS).grid(row=10, column=0, sticky="w", pady=(8, 2))
+    dih = ttk.Combobox(corps, width=38, font=police(10), values=choix_dem)
+    dih.grid(row=11, column=0, columnspan=2, sticky="ew", padx=(0, 12), ipady=1)
+    dih.set(next((x for x in choix_dem if (c or {}).get("dih") and x.startswith(c["dih"])), (c or {}).get("dih", "")))
     receptions = []   # [(cadre, quantité, date)] : chaque livraison reste modifiable
     if c:
-        libelle(corps, "Réceptions (quantité, date)", 9, GRIS).grid(row=10, column=0, columnspan=2, sticky="w", pady=(12, 2))
+        libelle(corps, "Réceptions (quantité, date)", 9, GRIS).grid(row=12, column=0, columnspan=2, sticky="w", pady=(12, 2))
         zone_rec = tk.Frame(corps, bg=CARTE)
-        zone_rec.grid(row=11, column=0, columnspan=2, sticky="ew")
+        zone_rec.grid(row=13, column=0, columnspan=2, sticky="ew")
 
         def ajouter_reception(q="", d=""):
             l = tk.Frame(zone_rec, bg=CARTE)
@@ -8823,7 +8919,7 @@ def hab_form_commande(self, c=None, article=None, agent=None):
         for x in c.get("receptions", []):
             ajouter_reception(x.get("qte", ""), hab_fr(x.get("date")))
         Bouton(corps, "Ajouter une réception", lambda: ajouter_reception("", hab_fr(hab_aujourdhui())), petit=True).grid(
-            row=12, column=0, sticky="w", pady=(6, 0))
+            row=14, column=0, sticky="w", pady=(6, 0))
 
     def article_change(_e=None):
         choix_taille["values"] = tailles()
@@ -8855,6 +8951,13 @@ def hab_form_commande(self, c=None, article=None, agent=None):
         nouvelle = {"id": c["id"] if c else hab_id("c"), "taille": choix_taille.get().strip(), "qte": q,
                     "date": d, "bon": bon.get().strip(), "notes": notes.get().strip(),
                     "receptions": recues if c else []}
+        n_dih = hab_lire_dih(dih.get()) or hab_lire_dih(bon.get())
+        if dih.get().strip() and not n_dih:
+            return messagebox.showwarning("Commande", "N° e-Atal à corriger : il commence par DIH (ex. DIH26120231).", parent=f)
+        if n_dih:
+            nouvelle["dih"] = n_dih
+            if c and c.get("recu_eatal") and c.get("dih") == n_dih:
+                nouvelle["recu_eatal"] = True
         if collectif():
             nouvelle["articleId"] = next(a for a in self.hab["articles"] if a["nom"] == choix_art.get())["id"]
         else:
@@ -8873,6 +8976,7 @@ def hab_form_commande(self, c=None, article=None, agent=None):
     self.hab_valider = valider
     self.hab_receptions_form = receptions
     self.hab_choix_pour = choix_pour
+    self.hab_choix_dih = dih
     return f, choix_art, choix_taille, qte, date, bon, notes
 
 
