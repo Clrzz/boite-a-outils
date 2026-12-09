@@ -1,6 +1,6 @@
 {
-  "version": "3.8.0",
+  "version": "3.8.1",
   "plugin": "1.4.9",
-  "notes": "Habillement > Agents : tes 28 agents d'e-Atal, leurs articles et leurs tailles, et un catalogue des articles de la dotation SPV avec leurs tailles. Tu peux ajouter ou retirer agents, articles et tailles, et tout part dans l'export Excel.",
-  "sha256": "c509f602d92410e99c8a621da9c0dc64321bc8e1c0463aafaf23d75360707b21"
+  "notes": "Commander pour un agent : dans « Nouvelle commande », choisis « Pour » un agent, l'article du catalogue et sa taille (la dotation collective reste à part). Bouton « Commander » dans la fiche d'un agent ; une fois reçue, l'article s'ajoute à sa fiche.",
+  "sha256": "d39897eaf7fecd65d08e72c00ca0724dbd8c41cf18cdf6ed7fb17ed9a4dc904f"
 }

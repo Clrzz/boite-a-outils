@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.8.0"
+VERSION = "3.8.1"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -2142,6 +2142,11 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.8.1", "Commander pour un agent", [
+        "Nouvelle commande : choisis « Pour » un agent, puis l'article du catalogue et sa taille. La dotation collective (surpantalons) reste à part",
+        "Bouton « Commander » dans la fiche d'un agent, et ses commandes en attente y sont listées",
+        "Quand la commande d'un agent est reçue en entier, l'article s'ajoute tout seul à sa fiche",
+    ]),
     ("3.8.0", "Les agents et leurs articles", [
         "Habillement > Agents : une fiche par agent avec ses articles et ses tailles, et la vue « Par article » (qui a quoi, en quelle taille)",
         "Tes 28 agents d'e-Atal sont déjà dedans, et un catalogue des articles de la dotation SPV avec leurs tailles",
@@ -6916,6 +6921,19 @@ def hab_catalogue_depart():
             for code, nom, init, maxi, tailles in HAB_CATALOGUE]
 
 
+def hab_remettre_aux_agents(hab):
+    """Une commande pour un agent reçue en entier : l'article s'ajoute à sa fiche (une seule fois)."""
+    for c in hab.get("commandes", []):
+        if not c.get("agent") or c.get("remis") or hab_recu(c) < int(c.get("qte", 0)):
+            continue
+        a = next((a for a in hab.get("agents", []) if hab_sans_accents(a["nom"]) == hab_sans_accents(c["agent"])), None)
+        if a is None:
+            continue
+        date = max((r.get("date", "") for r in c.get("receptions", [])), default="")
+        a.setdefault("articles", []).append({"article": c.get("article", ""), "taille": c.get("taille", ""), "qte": int(c["qte"]), "date": date})
+        c["remis"] = True
+
+
 def hab_agents_depart():
     return [{"id": hab_id("g"), "nom": n, "grade": "", "notes": "", "articles": []} for n in HAB_AGENTS_EATAL]
 
@@ -7055,6 +7073,11 @@ def hab_lignes_recap(articles, commandes, aujourdhui=None):
     return lignes
 
 
+def hab_nom_commande(c, noms):
+    """L'article d'une commande : un article de la dotation collective (articleId) ou du catalogue, pour un agent."""
+    return c.get("article") or noms.get(c.get("articleId"), "Article supprimé")
+
+
 def hab_csv(articles, commandes, aujourdhui=None):
     """Le récap pour Excel : point-virgule et BOM, pour qu'Excel (en français) ouvre les colonnes et les accents tout seul."""
     noms = {a["id"]: a["nom"] for a in articles}
@@ -7062,7 +7085,7 @@ def hab_csv(articles, commandes, aujourdhui=None):
               *hab_lignes_recap(articles, commandes, aujourdhui), [], ["Commandes"],
               ["Date", "Article", "Taille", "Qté", "N° bon", "Reçu", "Réceptions", "Notes"]]
     for c in sorted(commandes, key=lambda c: c.get("date", "")):
-        lignes.append([hab_fr(c.get("date")), noms.get(c.get("articleId"), ""), c.get("taille", ""), c.get("qte", ""),
+        lignes.append([hab_fr(c.get("date")), hab_nom_commande(c, noms), c.get("taille", ""), c.get("qte", ""),
                        c.get("bon", ""), hab_recu(c),
                        ", ".join(f"{r['qte']} le {hab_fr(r['date'])}" for r in c.get("receptions", [])), c.get("notes", "")])
     sortie = io.StringIO()
@@ -7078,15 +7101,16 @@ def hab_feuilles(articles, commandes, aujourdhui=None, demandes=(), agents=(), c
         st = hab_stats(a, commandes, aujourdhui)
         for t in a.get("tailles", []):
             articles_l.append([a["nom"], int(a["periodeMois"]), hab_fr(a["debutCycle"]), hab_fr(st["ech"]), st["etat"], t["taille"], int(t["qte"])])
-    cmd_l = [["Date", "Article", "Taille", "Quantité", "N° de bon", "Reçu", "Reste", "État", "Notes"]]
-    rec_l = [["Date de réception", "Article", "Taille", "Quantité reçue", "N° de bon", "Commandé le"]]
+    cmd_l = [["Date", "Article", "Taille", "Quantité", "N° de bon", "Reçu", "Reste", "État", "Notes", "Pour"]]
+    rec_l = [["Date de réception", "Article", "Taille", "Quantité reçue", "N° de bon", "Commandé le", "Pour"]]
     for c in sorted(commandes, key=lambda c: c.get("date", "")):
         q, r = int(c.get("qte", 0)), hab_recu(c)
-        cmd_l.append([hab_fr(c.get("date")), noms.get(c.get("articleId"), "Article supprimé"), c.get("taille", ""), q,
-                      c.get("bon", ""), r, max(q - r, 0), "Reçue" if r >= q else ("Partielle" if r else "En attente"), c.get("notes", "")])
+        cmd_l.append([hab_fr(c.get("date")), hab_nom_commande(c, noms), c.get("taille", ""), q,
+                      c.get("bon", ""), r, max(q - r, 0), "Reçue" if r >= q else ("Partielle" if r else "En attente"), c.get("notes", ""),
+                      c.get("agent") or "Dotation collective"])
         for x in c.get("receptions", []):
-            rec_l.append([hab_fr(x.get("date")), noms.get(c.get("articleId"), "Article supprimé"), c.get("taille", ""),
-                          int(x.get("qte", 0)), c.get("bon", ""), hab_fr(c.get("date"))])
+            rec_l.append([hab_fr(x.get("date")), hab_nom_commande(c, noms), c.get("taille", ""),
+                          int(x.get("qte", 0)), c.get("bon", ""), hab_fr(c.get("date")), c.get("agent") or "Dotation collective"])
     recap = [["Article", "Taille", "Dotation", "Commandé (cycle)", "Reçu (cycle)", "Reste", "Échéance"],
              *hab_lignes_recap(articles, commandes, aujourdhui)]
     hist = [["N° e-Atal", "N° Atal", "Saisie le", "Nature", "Objet", "Agent", "Description", "État", "Livraison", "Dernière modif."]]
@@ -7589,7 +7613,7 @@ def preparer_habillement(self, menu, zone, titre, sous_titre):
 
     nav.groupe("Suivre")
     page("layout-dashboard", "Accueil", "L'habillement de la caserne en un coup d'œil, et ce qu'il y a à faire", self.hab_page_accueil, carte=False)
-    page("shirt", "Articles", "Ta dotation par article et par taille, cycle par cycle", self.hab_page_articles, carte=False)
+    page("shirt", "Articles", "Ta dotation collective (ex. surpantalons), par taille, cycle par cycle", self.hab_page_articles, carte=False)
     page("truck", "Commandes", "Ce que tu as commandé, et ce qui est arrivé", self.hab_page_commandes)
     page("users", "Agents", "Chaque agent, ses articles et ses tailles", self.hab_page_agents)
     page("clock", "Historique", "Tes demandes e-Atal passées et en cours, avec leur livraison", self.hab_page_historique)
@@ -7640,6 +7664,7 @@ def aller_hab(self, nom):
 
 @methode
 def hab_sauver(self):
+    hab_remettre_aux_agents(self.hab)
     ecrire_json(FICHIER_HABILLEMENT, self.hab)
     self.hab_rafraichir()
     self.verifier_echeances_habillement(planifier=False)
@@ -7788,7 +7813,7 @@ def hab_maj_accueil(self):
         l = tk.Frame(self.hab_cadre_livraisons, bg=CARTE)
         l.pack(fill="x", pady=2)
         reste = int(c["qte"]) - hab_recu(c)
-        libelle(l, f"{noms.get(c.get('articleId'), '?')} · {c['taille']}", 10, TEXTE).pack(side="left")
+        libelle(l, f"{hab_nom_commande(c, noms)} · {c['taille']}" + (f" · {c['agent']}" if c.get("agent") else ""), 10, TEXTE).pack(side="left")
         libelle(l, f"  commandé le {hab_fr(c['date'])}" + (f" · bon {c['bon']}" if c.get("bon") else ""), 9, ETEINT).pack(side="left")
         libelle(l, f"{reste} / {c['qte']} attendue{'s' if reste > 1 else ''}", 10, ROSE).pack(side="right")
     if len(attendues) > 5:
@@ -7898,8 +7923,8 @@ def hab_page_commandes(self, cadre):
             9, GRIS).pack(fill="x", pady=(8, 6))
     liste = tk.Frame(cadre, bg=CARTE)
     liste.pack(fill="both", expand=True)
-    colonnes = (("article", "Article", 200, "w"), ("taille", "Taille", 70, "w"), ("qte", "Qté", 50, "e"),
-                ("date", "Commandé le", 100, "w"), ("bon", "N° bon", 110, "w"), ("recu", "Reçu", 70, "e"), ("notes", "Notes", 180, "w"))
+    colonnes = (("article", "Article", 200, "w"), ("pour", "Pour", 140, "w"), ("taille", "Taille", 70, "w"), ("qte", "Qté", 50, "e"),
+                ("date", "Commandé le", 100, "w"), ("bon", "N° bon", 100, "w"), ("recu", "Reçu", 60, "e"), ("notes", "Notes", 140, "w"))
     self.hab_table_cmd = ttk.Treeview(liste, columns=[c[0] for c in colonnes], show="headings", height=12, selectmode="browse")
     for cle, titre, larg, ancre in colonnes:
         self.hab_table_cmd.heading(cle, text=titre, anchor=ancre)
@@ -7936,16 +7961,22 @@ def hab_aller_commandes(self, vue):
 def hab_changer_filtre(self):
     choix = self.hab_choix_filtre.get()
     self.hab_filtre = next((a["id"] for a in self.hab["articles"] if a["nom"] == choix), "")
+    if choix in ("Dotation collective", "Pour les agents"):
+        self.hab_filtre = choix
     self.hab_maj_commandes()
 
 
 @methode
 def hab_maj_commandes(self):
     noms = {a["id"]: a["nom"] for a in self.hab["articles"]}
-    self.hab_choix_filtre["values"] = ["Tous les articles"] + [a["nom"] for a in self.hab["articles"]]
-    self.hab_choix_filtre.set(noms.get(self.hab_filtre, "Tous les articles"))
+    self.hab_choix_filtre["values"] = ["Tous les articles", "Dotation collective", "Pour les agents"] + [a["nom"] for a in self.hab["articles"]]
+    self.hab_choix_filtre.set(self.hab_filtre if self.hab_filtre in ("Dotation collective", "Pour les agents") else noms.get(self.hab_filtre, "Tous les articles"))
     commandes = sorted(self.hab["commandes"], key=lambda c: c.get("date", ""), reverse=True)
-    if self.hab_filtre:
+    if self.hab_filtre == "Dotation collective":
+        commandes = [c for c in commandes if not c.get("agent")]
+    elif self.hab_filtre == "Pour les agents":
+        commandes = [c for c in commandes if c.get("agent")]
+    elif self.hab_filtre:
         commandes = [c for c in commandes if c.get("articleId") == self.hab_filtre]
     attente = [c for c in commandes if hab_recu(c) < int(c.get("qte", 0))]
     recues = [c for c in commandes if hab_recu(c) >= int(c.get("qte", 0))]
@@ -7958,7 +7989,7 @@ def hab_maj_commandes(self):
     for c in lignes:
         r, q = hab_recu(c), int(c.get("qte", 0))
         t.insert("", "end", iid=c["id"], tags=("complet" if r >= q else "partiel" if r else ""),
-                 values=(noms.get(c.get("articleId"), "Article supprimé"), c.get("taille", ""), q, hab_fr(c.get("date")),
+                 values=(hab_nom_commande(c, noms), c.get("agent") or "Collectif", c.get("taille", ""), q, hab_fr(c.get("date")),
                          c.get("bon", ""), f"{r} / {q}", c.get("notes", "")))
     if lignes:
         t.selection_set(lignes[0]["id"])
@@ -8150,11 +8181,19 @@ def hab_dessiner_fiche(self):
             couleur = ROSE if hab_demande_en_cours(d) else GRIS
             libelle(f, f"{hab_fr(d.get('saisie'))} · {d.get('objet', '')} · {d.get('livraison') or d.get('etat', '')}", 9, couleur,
                     fond=SURFACE, largeur=300).pack(fill="x")
+    cmd = [c for c in self.hab.get("commandes", []) if c.get("agent") and hab_sans_accents(c["agent"]) == hab_sans_accents(a["nom"])
+           and hab_recu(c) < int(c.get("qte", 0))]
+    if cmd:
+        libelle(f, "Commandes en attente", 9, ETEINT, fond=SURFACE).pack(fill="x", pady=(12, 2))
+        for c in cmd[:6]:
+            libelle(f, f"{c.get('article', '')} · {c.get('taille', '')} · x{c['qte']} · le {hab_fr(c.get('date'))}", 9, ORANGE,
+                    fond=SURFACE, largeur=300).pack(fill="x")
     if a.get("notes"):
         libelle(f, a["notes"], 9, GRIS, fond=SURFACE, largeur=300).pack(fill="x", pady=(10, 0))
     b = tk.Frame(f, bg=SURFACE)
     b.pack(fill="x", side="bottom")
-    Bouton(b, "Modifier", lambda: self.hab_form_agent(a), "principal", petit=True).pack(side="left")
+    Bouton(b, "Commander", lambda: self.hab_form_commande(agent=a["nom"]), "principal", petit=True).pack(side="left", padx=(0, 8))
+    Bouton(b, "Modifier", lambda: self.hab_form_agent(a), petit=True).pack(side="left")
     Bouton(b, "Supprimer", lambda: self.hab_supprimer_agent(a), petit=True).pack(side="left", padx=8)
 
 
@@ -8716,28 +8755,57 @@ def hab_form_article(self, a=None):
 
 
 @methode
-def hab_form_commande(self, c=None, article=None):
-    if not self.hab["articles"]:
-        self.toast("Ajoute d'abord un article", "attention")
+def hab_form_commande(self, c=None, article=None, agent=None):
+    """Une commande pour la dotation collective (articles, ex. surpantalons) ou pour un agent (catalogue)."""
+    COLLECTIF = "Dotation collective"
+    pour_depart = (c or {}).get("agent") or agent or COLLECTIF
+    if pour_depart == COLLECTIF and not self.hab["articles"] and not self.hab.get("agents"):
+        self.toast("Ajoute d'abord un article ou un agent", "attention")
         return None
     noms = [a["nom"] for a in self.hab["articles"]]
-    id_depart = (c or {}).get("articleId") or article or self.hab["articles"][0]["id"]
-    depart = next((a for a in self.hab["articles"] if a["id"] == id_depart), self.hab["articles"][0])
+    noms_cat = [x["nom"] for x in self.hab.get("catalogue", [])]
+    id_depart = (c or {}).get("articleId") or article or (self.hab["articles"][0]["id"] if self.hab["articles"] else "")
+    depart = next((a for a in self.hab["articles"] if a["id"] == id_depart), self.hab["articles"][0] if self.hab["articles"] else None)
     f, corps, boutons = self.hab_fenetre("Modifier la commande" if c else "Nouvelle commande")
-    choix_art = hab_liste(corps, "Article", noms, depart["nom"], 40)
-    choix_art.grid(columnspan=2)
-    tailles = lambda: [t["taille"] for t in next(a for a in self.hab["articles"] if a["nom"] == choix_art.get())["tailles"]]
-    choix_taille = hab_liste(corps, "Taille", tailles(), (c or {}).get("taille", ""), 16, ligne=1)
-    qte = hab_champ(corps, "Quantité", (c or {}).get("qte", 1), 16, ligne=1, colonne=1)
-    date = hab_champ(corps, "Date de commande (JJ/MM/AAAA)", hab_fr((c or {}).get("date") or hab_aujourdhui()), 16, ligne=2)
-    bon = hab_champ(corps, "N° de bon", (c or {}).get("bon", ""), 16, ligne=2, colonne=1)
-    notes = hab_champ(corps, "Notes (fournisseur, remarque)", (c or {}).get("notes", ""), 40, ligne=3)
+    choix_pour = hab_liste(corps, "Pour", [COLLECTIF] + [a["nom"] for a in self.hab.get("agents", [])], pour_depart, 40)
+    choix_pour.grid(columnspan=2)
+    libelle(corps, "Article", 9, GRIS).grid(row=2, column=0, sticky="w", pady=(8, 2))
+    choix_art = ttk.Combobox(corps, width=38, font=police(10))
+    choix_art.grid(row=3, column=0, columnspan=2, sticky="ew", padx=(0, 12), ipady=1)
+    if pour_depart == COLLECTIF:
+        choix_art.set(depart["nom"] if depart else "")
+    else:
+        choix_art.set((c or {}).get("article", ""))
+
+    def collectif():
+        return choix_pour.get() == COLLECTIF
+
+    def tailles():
+        if collectif():
+            return next(([t["taille"] for t in a["tailles"]] for a in self.hab["articles"] if a["nom"] == choix_art.get()), [])
+        return hab_tailles_connues(choix_art.get(), (), self.hab.get("catalogue", []))
+    libelle(corps, "Taille", 9, GRIS).grid(row=4, column=0, sticky="w", pady=(8, 2))
+    choix_taille = ttk.Combobox(corps, width=14, font=police(10), values=tailles())
+    choix_taille.set((c or {}).get("taille", "") or (tailles()[0] if collectif() and tailles() else ""))
+    choix_taille.grid(row=5, column=0, sticky="ew", padx=(0, 12), ipady=1)
+
+    def pour_change(_e=None):
+        # collectif : les articles de ta dotation (liste fermée) ; agent : le catalogue (tu peux aussi écrire)
+        choix_art.configure(values=noms if collectif() else noms_cat, state="readonly" if collectif() else "normal")
+        choix_art.set(depart["nom"] if collectif() and depart else "")
+        article_change()
+    choix_pour.bind("<<ComboboxSelected>>", pour_change)
+    choix_art.configure(values=noms if collectif() else noms_cat, state="readonly" if collectif() else "normal")
+    qte = hab_champ(corps, "Quantité", (c or {}).get("qte", 1), 16, ligne=2, colonne=1)
+    date = hab_champ(corps, "Date de commande (JJ/MM/AAAA)", hab_fr((c or {}).get("date") or hab_aujourdhui()), 16, ligne=3)
+    bon = hab_champ(corps, "N° de bon", (c or {}).get("bon", ""), 16, ligne=3, colonne=1)
+    notes = hab_champ(corps, "Notes (fournisseur, remarque)", (c or {}).get("notes", ""), 40, ligne=4)
     notes.grid(columnspan=2)
     receptions = []   # [(cadre, quantité, date)] : chaque livraison reste modifiable
     if c:
-        libelle(corps, "Réceptions (quantité, date)", 9, GRIS).grid(row=8, column=0, columnspan=2, sticky="w", pady=(12, 2))
+        libelle(corps, "Réceptions (quantité, date)", 9, GRIS).grid(row=10, column=0, columnspan=2, sticky="w", pady=(12, 2))
         zone_rec = tk.Frame(corps, bg=CARTE)
-        zone_rec.grid(row=9, column=0, columnspan=2, sticky="ew")
+        zone_rec.grid(row=11, column=0, columnspan=2, sticky="ew")
 
         def ajouter_reception(q="", d=""):
             l = tk.Frame(zone_rec, bg=CARTE)
@@ -8755,12 +8823,14 @@ def hab_form_commande(self, c=None, article=None):
         for x in c.get("receptions", []):
             ajouter_reception(x.get("qte", ""), hab_fr(x.get("date")))
         Bouton(corps, "Ajouter une réception", lambda: ajouter_reception("", hab_fr(hab_aujourdhui())), petit=True).grid(
-            row=10, column=0, sticky="w", pady=(6, 0))
+            row=12, column=0, sticky="w", pady=(6, 0))
 
     def article_change(_e=None):
         choix_taille["values"] = tailles()
-        choix_taille.current(0) if tailles() else choix_taille.set("")
+        choix_taille.current(0) if collectif() and tailles() else choix_taille.set("")
+        choix_taille.configure(state="readonly" if collectif() else "normal")
     choix_art.bind("<<ComboboxSelected>>", article_change)
+    choix_taille.configure(state="readonly" if collectif() else "normal")
 
     def valider():
         q, d = hab_nombre(qte.get(), 1), hab_lire_date(date.get())
@@ -8768,7 +8838,9 @@ def hab_form_commande(self, c=None, article=None):
             return messagebox.showwarning("Commande", "La quantité doit être un nombre (1 ou plus).", parent=f)
         if d is None:
             return messagebox.showwarning("Commande", "Date invalide. Exemple : 09/12/2026.", parent=f)
-        if not choix_taille.get():
+        if not choix_art.get().strip():
+            return messagebox.showwarning("Commande", "Choisis un article.", parent=f)
+        if collectif() and not choix_taille.get():
             return messagebox.showwarning("Commande", "Choisis une taille.", parent=f)
         recues = []
         for _, cq, cd in receptions:
@@ -8780,10 +8852,15 @@ def hab_form_commande(self, c=None, article=None):
             recues.append({"qte": rq, "date": rd})
         if sum(x["qte"] for x in recues) > q:
             return messagebox.showwarning("Commande", f"Les réceptions dépassent la quantité commandée ({q}).", parent=f)
-        a = next(a for a in self.hab["articles"] if a["nom"] == choix_art.get())
-        nouvelle = {"id": c["id"] if c else hab_id("c"), "articleId": a["id"], "taille": choix_taille.get(), "qte": q,
+        nouvelle = {"id": c["id"] if c else hab_id("c"), "taille": choix_taille.get().strip(), "qte": q,
                     "date": d, "bon": bon.get().strip(), "notes": notes.get().strip(),
                     "receptions": recues if c else []}
+        if collectif():
+            nouvelle["articleId"] = next(a for a in self.hab["articles"] if a["nom"] == choix_art.get())["id"]
+        else:
+            nouvelle.update(agent=choix_pour.get(), article=" ".join(choix_art.get().split()))
+            if c and c.get("remis") and c.get("agent") == nouvelle["agent"]:
+                nouvelle["remis"] = True
         if c:
             self.hab["commandes"] = [nouvelle if x["id"] == c["id"] else x for x in self.hab["commandes"]]
         else:
@@ -8795,6 +8872,7 @@ def hab_form_commande(self, c=None, article=None):
     Bouton(boutons, "Annuler", f.destroy).pack(side="right", padx=8)
     self.hab_valider = valider
     self.hab_receptions_form = receptions
+    self.hab_choix_pour = choix_pour
     return f, choix_art, choix_taille, qte, date, bon, notes
 
 
