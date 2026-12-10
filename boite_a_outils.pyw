@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.8.3"
+VERSION = "3.8.4"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -2142,6 +2142,10 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.8.4", "Ce qui manque à chaque agent", [
+        "Fiche d'un agent : « Sous la dotation » liste ce qui lui manque par rapport à la dotation du catalogue (ex. VESTE 1/2)",
+        "Nouvelle feuille « Manques » dans l'export Excel, pour les agents dont la fiche est remplie",
+    ]),
     ("3.8.3", "Demandes complètes et tailles retenues", [
         "Fiche d'une demande e-Atal : l'agent se choisit dans ta liste, et tu notes l'article et la taille. « Faire la commande » les reprend",
         "Une taille (ou un article) que tu tapes à la main est gardée dans le catalogue, et proposée la fois suivante",
@@ -7153,11 +7157,16 @@ def hab_feuilles(articles, commandes, aujourdhui=None, demandes=(), agents=(), c
     par_article = [["Article", "Taille", "Pièces", "Agents"]]
     for (article, taille), c in sorted(hab_par_article(agents).items(), key=lambda k: (hab_sans_accents(k[0][0]), k[0][1])):
         par_article.append([article, taille, c["nb"], ", ".join(c["noms"])])
+    manques = [["Agent", "Article", "A", "Dotation", "Manque"]]   # seulement les agents dont la fiche est commencée
+    for a in sorted(agents, key=lambda a: hab_sans_accents(a.get("nom", ""))):
+        if a.get("articles"):
+            for nom, n, dot in hab_manques(a, catalogue):
+                manques.append([a.get("nom", ""), nom, n, dot, dot - n])
     cat = [["Code", "Article", "Dotation initiale", "Dotation max", "Tailles"]]
     for c in catalogue:
         cat.append([c.get("code", ""), c.get("nom", ""), c.get("init", ""), c.get("max", ""), " ".join(c.get("tailles", []))])
     return [("Récap", recap), ("Articles", articles_l), ("Commandes", cmd_l), ("Réceptions", rec_l), ("Historique e-Atal", hist),
-            ("Agents", ag), ("Tailles par article", par_article), ("Catalogue", cat)]
+            ("Agents", ag), ("Tailles par article", par_article), ("Catalogue", cat), ("Manques", manques)]
 
 
 def hab_xlsx(feuilles):
@@ -7485,6 +7494,21 @@ def hab_lire_tableau(lignes):
 
 
 # ---------- les agents : qui a quoi, en quelle taille ----------
+
+def hab_manques(agent, catalogue):
+    """Ce qui manque à un agent par rapport à la dotation initiale du catalogue : [(article, a, dotation)]."""
+    tient = {}
+    for x in agent.get("articles", []):
+        cle = hab_sans_accents(x.get("article", ""))
+        tient[cle] = tient.get(cle, 0) + int(x.get("qte") or 1)
+    res = []
+    for c in catalogue:
+        dot = int(c.get("init") or 0)
+        a = tient.get(hab_sans_accents(c.get("nom", "")), 0)
+        if dot and a < dot:
+            res.append((c["nom"], a, dot))
+    return res
+
 
 def hab_par_article(agents):
     """{(article, taille): {"noms": [agents], "nb": nombre de pièces}}"""
@@ -8294,6 +8318,12 @@ def hab_dessiner_fiche(self):
             couleur = ROSE if hab_demande_en_cours(d) else GRIS
             libelle(f, f"{hab_fr(d.get('saisie'))} · {d.get('objet', '')} · {d.get('livraison') or d.get('etat', '')}", 9, couleur,
                     fond=SURFACE, largeur=300).pack(fill="x")
+    if a.get("articles"):
+        manque = hab_manques(a, self.hab.get("catalogue", []))
+        libelle(f, f"Sous la dotation · {len(manque)}" if manque else "Dotation complète", 9, ETEINT, fond=SURFACE).pack(fill="x", pady=(12, 2))
+        if manque:
+            texte = " · ".join(f"{nom} {n}/{dot}" for nom, n, dot in manque[:8]) + (f" · +{len(manque) - 8}" if len(manque) > 8 else "")
+            libelle(f, texte, 9, ORANGE, fond=SURFACE, largeur=300).pack(fill="x")
     cmd = [c for c in self.hab.get("commandes", []) if c.get("agent") and hab_sans_accents(c["agent"]) == hab_sans_accents(a["nom"])
            and hab_recu(c) < int(c.get("qte", 0))]
     if cmd:
