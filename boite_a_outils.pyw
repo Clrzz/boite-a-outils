@@ -2145,6 +2145,7 @@ NOUVEAUTES = [
     ("3.8.4", "Ce qui manque à chaque agent", [
         "Fiche d'un agent : « Sous la dotation » liste ce qui lui manque par rapport à la dotation du catalogue (ex. VESTE 1/2)",
         "Nouvelle feuille « Manques » dans l'export Excel, pour les agents dont la fiche est remplie",
+        "Accueil de l'Habillement : rappel « réimporte e-Atal » quand tu as des demandes en cours et pas d'import depuis 7 jours",
     ]),
     ("3.8.3", "Demandes complètes et tailles retenues", [
         "Fiche d'une demande e-Atal : l'agent se choisit dans ta liste, et tu notes l'article et la taille. « Faire la commande » les reprend",
@@ -7075,7 +7076,10 @@ def hab_global(articles, commandes, aujourdhui=None):
             "prochain": restants[0] if restants else None}
 
 
-def hab_a_faire(g, demandes=()):
+HAB_JOURS_IMPORT = 7   # demandes en cours et pas d'import e-Atal depuis 7 jours : rappel
+
+
+def hab_a_faire(g, demandes=(), import_eatal="", aujourdhui=None):
     """[(niveau, texte, bouton, action)] : échéances dépassées ou proches, pièces à commander, livraisons attendues.
     action = ("articles",) / ("reste", id_article) / ("commandes",)"""
     points = []
@@ -7093,6 +7097,13 @@ def hab_a_faire(g, demandes=()):
     en_cours = sum(1 for d in demandes if hab_demande_en_cours(d))
     if en_cours:
         points.append(("info", f"{hab_pluriel(en_cours, 'demande')} e-Atal pas encore livrée{'s' if en_cours > 1 else ''}", "Voir", ("historique",)))
+        try:
+            jours = (dt.date.fromisoformat(aujourdhui or hab_aujourdhui()) - dt.date.fromisoformat(import_eatal)).days
+        except (TypeError, ValueError):
+            jours = None
+        if jours is None or jours >= HAB_JOURS_IMPORT:
+            texte = f"Dernier import e-Atal il y a {jours} j" if jours is not None else "Pas encore d'import e-Atal"
+            points.append(("attention", texte + " : réimporte pour suivre les livraisons", "Importer", ("import",)))
     return points
 
 
@@ -7872,7 +7883,7 @@ def hab_maj_accueil(self):
     self.hab_infos["reception"].config(text=f"{g['att']} en attente", fg=ROSE if g["att"] else ETEINT)
 
     vider(self.hab_cadre_a_faire)
-    points = hab_a_faire(g, self.hab.get("demandes", []))
+    points = hab_a_faire(g, self.hab.get("demandes", []), self.hab.get("import_eatal", ""))
     self.hab_compteur.config(text=hab_pluriel(len(points), "point") if points else "Rien", fg=ETEINT)
     if not points:
         libelle(self.hab_cadre_a_faire, "Rien à faire", 13, VERT).pack(fill="x", pady=(12, 4))
@@ -7882,6 +7893,7 @@ def hab_maj_accueil(self):
         action = {"articles": lambda: self.aller_hab("Articles"),
                   "commandes": lambda: self.hab_aller_commandes("attente"),
                   "historique": lambda: self.hab_aller_commandes("eatal"),
+                  "import": lambda: self.hab_form_import(),
                   "reste": lambda i=(arg[0] if arg else None): self.hab_form_reste(i)}[quoi]
         ligne_etat(self.hab_cadre_a_faire, niveau, texte, "", bouton, action)
 
