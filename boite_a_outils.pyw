@@ -2146,6 +2146,7 @@ NOUVEAUTES = [
         "Fiche d'un agent : « Sous la dotation » liste ce qui lui manque par rapport à la dotation du catalogue (ex. VESTE 1/2)",
         "Nouvelle feuille « Manques » dans l'export Excel, pour les agents dont la fiche est remplie",
         "Accueil de l'Habillement : rappel « réimporte e-Atal » quand tu as des demandes en cours et pas d'import depuis 7 jours",
+        "Fiche d'un agent : « Bon de remise » ouvre un bon à imprimer et à faire signer (articles, tailles, deux signatures)",
     ]),
     ("3.8.3", "Demandes complètes et tailles retenues", [
         "Fiche d'une demande e-Atal : l'agent se choisit dans ta liste, et tu notes l'article et la taille. « Faire la commande » les reprend",
@@ -7521,6 +7522,23 @@ def hab_manques(agent, catalogue):
     return res
 
 
+def hab_bon_remise(agent, date=None, centre="CIS Acigné"):
+    """Un bon de remise d'habillement à imprimer et faire signer (page HTML)."""
+    e = html.escape
+    lignes = "".join(f"<tr><td>{e(x.get('article', ''))}</td><td>{e(str(x.get('taille', '')))}</td><td class=n>{e(str(x.get('qte') or 1))}</td>"
+                     f"<td>{e(hab_fr(x.get('date')))}</td></tr>" for x in agent.get("articles", []))
+    return f"""<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Bon de remise - {e(agent.get('nom', ''))}</title><style>
+body{{font:14px Arial,sans-serif;color:#111;margin:32px}}h1{{font-size:20px;margin:0}}p{{margin:4px 0}}.g{{color:#555}}
+table{{border-collapse:collapse;width:100%;margin:20px 0}}th,td{{border:1px solid #999;padding:6px 8px;text-align:left}}th{{background:#eee}}.n{{text-align:right}}
+.sig{{display:flex;gap:40px;margin-top:40px}}.sig div{{flex:1;border-top:1px solid #111;padding-top:6px;height:70px}}
+@media print{{button{{display:none}}}}</style></head><body>
+<button onclick="print()">Imprimer</button>
+<h1>Bon de remise d'habillement</h1><p class=g>{e(centre)} · Service Dotation · le {e(hab_fr(date or hab_aujourdhui()))}</p>
+<p><b>Agent :</b> {e(agent.get('nom', ''))}{(' · ' + e(agent['grade'])) if agent.get('grade') else ''}</p>
+<table><tr><th>Article</th><th>Taille</th><th class=n>Qté</th><th>Remis le</th></tr>{lignes or '<tr><td colspan=4>Aucun article noté</td></tr>'}</table>
+<div class=sig><div>Signature de l'agent</div><div>Signature du service dotation</div></div></body></html>"""
+
+
 def hab_par_article(agents):
     """{(article, taille): {"noms": [agents], "nb": nombre de pièces}}"""
     res = {}
@@ -8348,6 +8366,7 @@ def hab_dessiner_fiche(self):
     b = tk.Frame(f, bg=SURFACE)
     b.pack(fill="x", side="bottom")
     Bouton(b, "Commander", lambda: self.hab_form_commande(agent=a["nom"]), "principal", petit=True).pack(side="left", padx=(0, 8))
+    Bouton(b, "Bon de remise", lambda: self.hab_ouvrir_bon(a), petit=True).pack(side="left", padx=(0, 8))
     Bouton(b, "Modifier", lambda: self.hab_form_agent(a), petit=True).pack(side="left")
     Bouton(b, "Supprimer", lambda: self.hab_supprimer_agent(a), petit=True).pack(side="left", padx=8)
 
@@ -8421,6 +8440,22 @@ def hab_form_agent(self, a=None):
     Bouton(boutons, "Annuler", f.destroy).pack(side="right", padx=8)
     self.hab_valider = valider
     return f, nom, grade, lignes, notes, ajouter
+
+
+@methode
+def hab_ouvrir_bon(self, a):
+    """Écrit le bon de remise dans BoiteAOutils\\bons et l'ouvre dans le navigateur (pour l'imprimer)."""
+    dossier = DOSSIER_APPLI / "bons"
+    dossier.mkdir(parents=True, exist_ok=True)
+    nom = re.sub(r"[^A-Za-z0-9_-]+", "_", hab_sans_accents(a["nom"])).strip("_") or "agent"
+    chemin = dossier / f"remise_{nom}_{hab_aujourdhui()}.html"
+    chemin.write_text(hab_bon_remise(a), encoding="utf-8")
+    try:
+        os.startfile(str(chemin))
+    except (AttributeError, OSError) as e:
+        journal(f"Habillement : bon de remise pas ouvert ({e})")
+    self.toast("Bon de remise prêt à imprimer")
+    return chemin
 
 
 @methode
