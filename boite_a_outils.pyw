@@ -2147,6 +2147,7 @@ NOUVEAUTES = [
         "Nouvelle feuille « Manques » dans l'export Excel, pour les agents dont la fiche est remplie",
         "Accueil de l'Habillement : rappel « réimporte e-Atal » quand tu as des demandes en cours et pas d'import depuis 7 jours",
         "Fiche d'un agent : « Bon de remise » ouvre un bon à imprimer et à faire signer (articles, tailles, deux signatures)",
+        "Accueil de l'Habillement : alerte quand une commande n'est pas livrée 30 jours après, pour penser à relancer",
     ]),
     ("3.8.3", "Demandes complètes et tailles retenues", [
         "Fiche d'une demande e-Atal : l'agent se choisit dans ta liste, et tu notes l'article et la taille. « Faire la commande » les reprend",
@@ -7078,9 +7079,24 @@ def hab_global(articles, commandes, aujourdhui=None):
 
 
 HAB_JOURS_IMPORT = 7   # demandes en cours et pas d'import e-Atal depuis 7 jours : rappel
+HAB_JOURS_RETARD = 30  # commande pas livrée 30 jours après : en retard
 
 
-def hab_a_faire(g, demandes=(), import_eatal="", aujourdhui=None):
+def hab_en_retard(commandes, aujourdhui=None):
+    """Les commandes pas entièrement reçues, passées il y a HAB_JOURS_RETARD jours ou plus."""
+    jour = dt.date.fromisoformat(aujourdhui or hab_aujourdhui())
+    res = []
+    for c in commandes:
+        try:
+            age = (jour - dt.date.fromisoformat(c.get("date", ""))).days
+        except ValueError:
+            continue
+        if age >= HAB_JOURS_RETARD and hab_recu(c) < int(c.get("qte", 0)):
+            res.append((c, age))
+    return sorted(res, key=lambda x: -x[1])
+
+
+def hab_a_faire(g, demandes=(), import_eatal="", aujourdhui=None, commandes=()):
     """[(niveau, texte, bouton, action)] : échéances dépassées ou proches, pièces à commander, livraisons attendues.
     action = ("articles",) / ("reste", id_article) / ("commandes",)"""
     points = []
@@ -7095,6 +7111,13 @@ def hab_a_faire(g, demandes=(), import_eatal="", aujourdhui=None):
             points.append(("info", f"{a['nom']} : {hab_pluriel(s['acmd'], 'pièce')} à commander", "Commander", ("reste", a["id"])))
     if g["att"]:
         points.append(("info", f"{hab_pluriel(g['att'], 'pièce')} en attente de livraison", "Voir", ("commandes",)))
+    retard = hab_en_retard(commandes, aujourdhui)
+    if retard:
+        c, age = retard[0]
+        qui = f" pour {c['agent']}" if c.get("agent") else ""
+        texte = (f"{c.get('article') or 'Commande'}{qui} pas livrée depuis {age} j" if len(retard) == 1
+                 else f"{len(retard)} commandes pas livrées depuis plus de {HAB_JOURS_RETARD} j (la plus vieille : {age} j)")
+        points.append(("alerte", texte + " : relance le magasin", "Voir", ("commandes",)))
     en_cours = sum(1 for d in demandes if hab_demande_en_cours(d))
     if en_cours:
         points.append(("info", f"{hab_pluriel(en_cours, 'demande')} e-Atal pas encore livrée{'s' if en_cours > 1 else ''}", "Voir", ("historique",)))
@@ -7901,7 +7924,7 @@ def hab_maj_accueil(self):
     self.hab_infos["reception"].config(text=f"{g['att']} en attente", fg=ROSE if g["att"] else ETEINT)
 
     vider(self.hab_cadre_a_faire)
-    points = hab_a_faire(g, self.hab.get("demandes", []), self.hab.get("import_eatal", ""))
+    points = hab_a_faire(g, self.hab.get("demandes", []), self.hab.get("import_eatal", ""), commandes=self.hab["commandes"])
     self.hab_compteur.config(text=hab_pluriel(len(points), "point") if points else "Rien", fg=ETEINT)
     if not points:
         libelle(self.hab_cadre_a_faire, "Rien à faire", 13, VERT).pack(fill="x", pady=(12, 4))
