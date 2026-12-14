@@ -88,6 +88,7 @@ REGLAGES_DEFAUT = {
     "mini_fenetre": False,       # petite fenêtre toujours visible avec les températures
     "mini_pos": None,
     "mini_en_jeu": True,         # la mini-fenêtre s'ouvre toute seule pendant une partie
+    "mini_sauf": [],             # ... sauf dans ces jeux (morceau du nom, ex. « ARK »)
     "ping_mini": True,           # le ping (et d'où vient le lag) dans la mini-fenêtre
     "mini_opacite": "Discrète",  # Opaque, Normale, Discrète, Très discrète, Fond invisible
     "mini_taille": "Petite",     # Petite ou Normale
@@ -2148,6 +2149,7 @@ NOUVEAUTES = [
         "Accueil de l'Habillement : rappel « réimporte e-Atal » quand tu as des demandes en cours et pas d'import depuis 7 jours",
         "Fiche d'un agent : « Bon de remise » ouvre un bon à imprimer et à faire signer (articles, tailles, deux signatures)",
         "Accueil de l'Habillement : alerte quand une commande n'est pas livrée 30 jours après, pour penser à relancer",
+        "Réglages > Jeux > Mini-fenêtre : « Sauf dans ces jeux », pour qu'elle ne s'ouvre pas dans les jeux où elle te gêne",
     ]),
     ("3.8.3", "Demandes complètes et tailles retenues", [
         "Fiche d'une demande e-Atal : l'agent se choisit dans ta liste, et tu notes l'article et la taille. « Faire la commande » les reprend",
@@ -5133,7 +5135,8 @@ def suivre_jeu(self):
 @methode
 def debut_partie(self, jeu):
     self.partie = {"jeu": jeu, "debut": time.time(), "cpu_max": 0, "gpu_max": 0}
-    if REGLAGES.get("mini_en_jeu", True) and not self.mini:
+    sauf = [m.lower() for m in REGLAGES.get("mini_sauf", []) if m.strip()]
+    if REGLAGES.get("mini_en_jeu", True) and not self.mini and not any(m in jeu.lower() for m in sauf):
         self.ouvrir_mini(retenir=False)   # s'ouvre pour la partie, se range à la fin
     profil = REGLAGES.get("profil_en_jeu", "Jeu")
     if REGLAGES.get("auto_profil") and profil in REGLAGES.get("profils", {}) and REGLAGES.get("profil_actif") != profil:
@@ -6623,6 +6626,8 @@ def page_reglages(self, cadre):
     petit_titre(jeux, "Mini-fenêtre").pack(fill="x", pady=(14, 2))
     ligne(jeux, "mini_en_jeu", "oui_non", "Ouvrir la mini-fenêtre pendant les parties",
           "Températures, charge et VRAM de la carte graphique, durée de la partie. Elle se range toute seule à la fin.")
+    ligne(jeux, "mini_sauf", "liste", "Sauf dans ces jeux",
+          "Un morceau du nom suffit, séparés par des virgules (ex. : ARK, Valheim). Dans ces jeux, elle ne s'ouvre pas toute seule.")
     libelle(jeux, "Pour la rendre plus ou moins visible, choisir les chiffres ou la mettre en colonne : clic droit sur la "
                   "mini-fenêtre. Clic gauche maintenu pour la déplacer, même sur ton deuxième écran.", 9, GRIS, largeur=860).pack(fill="x", pady=(0, 6))
     ligne(jeux, "ping_mini", "oui_non", "Afficher le ping dans la mini-fenêtre",
