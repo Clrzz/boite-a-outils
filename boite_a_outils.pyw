@@ -2150,6 +2150,7 @@ NOUVEAUTES = [
         "Fiche d'un agent : « Bon de remise » ouvre un bon à imprimer et à faire signer (articles, tailles, deux signatures)",
         "Accueil de l'Habillement : alerte quand une commande n'est pas livrée 30 jours après, pour penser à relancer",
         "Réglages > Jeux > Mini-fenêtre : « Sauf dans ces jeux », pour qu'elle ne s'ouvre pas dans les jeux où elle te gêne",
+        "Commande pour un agent : sa taille déjà notée pour cet article est remplie toute seule",
     ]),
     ("3.8.3", "Demandes complètes et tailles retenues", [
         "Fiche d'une demande e-Atal : l'agent se choisit dans ta liste, et tu notes l'article et la taille. « Faire la commande » les reprend",
@@ -7567,6 +7568,14 @@ table{{border-collapse:collapse;width:100%;margin:20px 0}}th,td{{border:1px soli
 <div class=sig><div>Signature de l'agent</div><div>Signature du service dotation</div></div></body></html>"""
 
 
+def hab_taille_agent(agents, nom_agent, article):
+    """La dernière taille notée pour cet agent et cet article (fiche ou commandes), ou ""."""
+    a = next((a for a in agents if hab_sans_accents(a.get("nom", "")) == hab_sans_accents(nom_agent or "")), None)
+    cle = hab_sans_accents(article or "")
+    tailles = [x.get("taille", "") for x in (a or {}).get("articles", []) if hab_sans_accents(x.get("article", "")) == cle and x.get("taille")]
+    return tailles[-1] if tailles else ""
+
+
 def hab_par_article(agents):
     """{(article, taille): {"noms": [agents], "nb": nombre de pièces}}"""
     res = {}
@@ -9078,6 +9087,8 @@ def hab_form_commande(self, c=None, article=None, agent=None):
     def article_change(_e=None):
         choix_taille["values"] = tailles()
         choix_taille.current(0) if collectif() and tailles() else choix_taille.set("")
+        if not collectif():   # la taille déjà notée dans sa fiche pour cet article
+            choix_taille.set(hab_taille_agent(self.hab.get("agents", []), choix_pour.get(), choix_art.get()))
         choix_taille.configure(state="readonly" if collectif() else "normal")
     choix_art.bind("<<ComboboxSelected>>", article_change)
     choix_taille.configure(state="readonly" if collectif() else "normal")
