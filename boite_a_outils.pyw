@@ -2151,6 +2151,7 @@ NOUVEAUTES = [
         "Accueil de l'Habillement : alerte quand une commande n'est pas livrée 30 jours après, pour penser à relancer",
         "Réglages > Jeux > Mini-fenêtre : « Sauf dans ces jeux », pour qu'elle ne s'ouvre pas dans les jeux où elle te gêne",
         "Commande pour un agent : sa taille déjà notée pour cet article est remplie toute seule",
+        "Ctrl+K trouve aussi un agent (ouvre sa fiche) ou une demande e-Atal par son n° DIH, son agent ou son objet",
     ]),
     ("3.8.3", "Demandes complètes et tailles retenues", [
         "Fiche d'une demande e-Atal : l'agent se choisit dans ta liste, et tu notes l'article et la taille. « Faire la commande » les reprend",
@@ -2608,6 +2609,7 @@ class BoiteAOutils:
         liste += [("Action : Habillement, nouvelle commande", lambda: (self.aller_hab("Commandes"), self.hab_form_commande())),
                   ("Action : Habillement, tout exporter pour Excel", lambda: (self.aller_hab("Récap"), self.hab_exporter())),
                   ("Action : Habillement, importer d'e-Atal", lambda: (self.aller_hab("Historique"), self.hab_form_import()))]
+        liste += self.hab_entrees_recherche()
         liste += [
             ("Action : couper ou réactiver le micro", self.basculer_micro),
             ("Action : mode jeu (profil Jeu)", self.mode_jeu),
@@ -7806,6 +7808,33 @@ def aller_hab(self, nom):
         self.changer_mode("habillement", ouvrir=False)
     noms = [p[1] for p in self.nav_hab.pages]
     self.nav_hab.select(noms.index(nom) if nom in noms else 0)
+
+
+@methode
+def hab_ouvrir_agent(self, a):
+    """Ouvre Habillement > Agents sur la fiche de cet agent (depuis Ctrl+K)."""
+    self.hab_vue_agents, self.hab_cherche_agent, self.hab_agent_choisi = "agents", "", a
+    self.aller_hab("Agents")
+    if getattr(self, "hab_champ_agent", None) is not None and self.hab_champ_agent.winfo_exists():
+        self.hab_champ_agent.delete(0, "end")
+        self.hab_maj_agents()
+        if self.hab_table_agents.exists(a["id"]):
+            self.hab_table_agents.see(a["id"])
+
+
+@methode
+def hab_entrees_recherche(self):
+    """Les agents et les demandes e-Atal, pour les retrouver avec Ctrl+K (nom ou n° DIH)."""
+    hab = getattr(self, "hab", None) or {}
+    liste = [(f"Agent : {a['nom']}" + (f" ({a['grade']})" if a.get("grade") else ""), lambda a=a: self.hab_ouvrir_agent(a))
+             for a in hab.get("agents", []) if a.get("nom")]
+    for d in hab.get("demandes", []):
+        if not d.get("num"):
+            continue
+        morceaux = [d["num"]] + [x for x in (d.get("agent"), d.get("objet"), d.get("etat")) if x]
+        page = "Commandes" if hab_demande_en_cours(d) else "Historique"
+        liste.append(("Demande : " + " · ".join(morceaux), lambda d=d, p=page: (self.aller_hab(p), self.hab_modifier_demande(d))))
+    return liste
 
 
 @methode
