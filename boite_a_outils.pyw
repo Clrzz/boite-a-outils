@@ -2152,6 +2152,7 @@ NOUVEAUTES = [
         "Réglages > Jeux > Mini-fenêtre : « Sauf dans ces jeux », pour qu'elle ne s'ouvre pas dans les jeux où elle te gêne",
         "Commande pour un agent : sa taille déjà notée pour cet article est remplie toute seule",
         "Ctrl+K trouve aussi un agent (ouvre sa fiche) ou une demande e-Atal par son n° DIH, son agent ou son objet",
+        "Santé du PC > Mises à jour : la version du microcode du processeur, et un avertissement s'il faut mettre à jour le BIOS pour protéger ton i5",
     ]),
     ("3.8.3", "Demandes complètes et tailles retenues", [
         "Fiche d'une demande e-Atal : l'agent se choisit dans ta liste, et tu notes l'article et la taille. « Faire la commande » les reprend",
@@ -3922,6 +3923,40 @@ NOMS_TEMPERATURES = {   # (où, nom donné par LibreHardwareMonitor) -> nom clai
 DOSSIER_PLUGIN = Path(APPDATA) / "Elgato" / "StreamDeck" / "Plugins" / "com.crz.capteurs.sdPlugin"
 
 
+MICROCODE_SUR = 0x12B   # Intel : correctif de l'usure des i5/i7/i9 13e et 14e gen (Vmin Shift), BIOS MSI de fin 2024 et après
+
+
+def revision_microcode():
+    """Révision du microcode du processeur, lue dans le registre (pas besoin d'être admin). None si inconnue."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as cle:
+            brut = winreg.QueryValueEx(cle, "Update Revision")[0]
+    except (ImportError, OSError):
+        return None
+    return lire_microcode(brut)
+
+
+def lire_microcode(brut):
+    """« Update Revision » : 8 octets, la révision Intel est dans les 4 derniers (00 00 00 00 2B 01 00 00 -> 0x12B)."""
+    if isinstance(brut, int):
+        return brut >> 32 or brut or None
+    if not isinstance(brut, (bytes, bytearray)) or len(brut) < 4:
+        return None
+    haut = int.from_bytes(brut[4:8], "little") if len(brut) >= 8 else 0
+    return haut or int.from_bytes(brut[:4], "little") or None
+
+
+def conseil_microcode(rev):
+    """(texte, couleur) pour la page Santé, ou None si la révision est inconnue."""
+    if rev is None:
+        return None
+    if rev < MICROCODE_SUR:
+        return (f"Microcode du processeur 0x{rev:X} : trop ancien. Les i5 de 13e génération peuvent s'abîmer avec. "
+                "Mets à jour le BIOS MSI (version de fin 2024 ou plus récente) : c'est la seule vraie protection.", ORANGE)
+    return f"Microcode du processeur 0x{rev:X} : à jour, ton i5 est protégé contre l'usure des 13e génération.", VERT
+
+
 def diagnostic(appli):
     """Vérifie que chaque morceau de la boîte à outils est bien branché.
     Renvoie [(niveau, titre, explication), ...]. Tourne en arrière-plan : ne touche pas à l'affichage."""
@@ -4107,6 +4142,10 @@ def page_sante(self, cadre):
     libelle(maj, (f"Carte mère MSI PRO B760-P : BIOS {bios[0]} du {bios[1]}. " if bios else "Carte mère MSI PRO B760-P. ") +
             "Compare avec la page MSI ; une mise à jour du BIOS n'est utile que si elle corrige un souci que tu as.",
             10, GRIS, largeur=860).pack(fill="x", pady=(4, 0))
+    micro = conseil_microcode(revision_microcode())
+    if micro:
+        self.info_microcode = libelle(maj, micro[0], 10, micro[1], largeur=860)
+        self.info_microcode.pack(fill="x", pady=(4, 0))
     self.applis_maj = []
 
     # ----- Diagnostic -----
