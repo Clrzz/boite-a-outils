@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.8.3"
+VERSION = "3.8.4"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -88,6 +88,7 @@ REGLAGES_DEFAUT = {
     "mini_fenetre": False,       # petite fenêtre toujours visible avec les températures
     "mini_pos": None,
     "mini_en_jeu": True,         # la mini-fenêtre s'ouvre toute seule pendant une partie
+    "mini_sauf": [],             # ... sauf dans ces jeux (morceau du nom, ex. « ARK »)
     "ping_mini": True,           # le ping (et d'où vient le lag) dans la mini-fenêtre
     "mini_opacite": "Discrète",  # Opaque, Normale, Discrète, Très discrète, Fond invisible
     "mini_taille": "Petite",     # Petite ou Normale
@@ -2142,6 +2143,17 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.8.4", "Ce qui manque à chaque agent", [
+        "Fiche d'un agent : « Sous la dotation » liste ce qui lui manque par rapport à la dotation du catalogue (ex. VESTE 1/2)",
+        "Nouvelle feuille « Manques » dans l'export Excel, pour les agents dont la fiche est remplie",
+        "Accueil de l'Habillement : rappel « réimporte e-Atal » quand tu as des demandes en cours et pas d'import depuis 7 jours",
+        "Fiche d'un agent : « Bon de remise » ouvre un bon à imprimer et à faire signer (articles, tailles, deux signatures)",
+        "Accueil de l'Habillement : alerte quand une commande n'est pas livrée 30 jours après, pour penser à relancer",
+        "Réglages > Jeux > Mini-fenêtre : « Sauf dans ces jeux », pour qu'elle ne s'ouvre pas dans les jeux où elle te gêne",
+        "Commande pour un agent : sa taille déjà notée pour cet article est remplie toute seule",
+        "Ctrl+K trouve aussi un agent (ouvre sa fiche) ou une demande e-Atal par son n° DIH, son agent ou son objet",
+        "Santé du PC > Mises à jour : la version du microcode du processeur, et un avertissement s'il faut mettre à jour le BIOS pour protéger ton i5",
+    ]),
     ("3.8.3", "Demandes complètes et tailles retenues", [
         "Fiche d'une demande e-Atal : l'agent se choisit dans ta liste, et tu notes l'article et la taille. « Faire la commande » les reprend",
         "Une taille (ou un article) que tu tapes à la main est gardée dans le catalogue, et proposée la fois suivante",
@@ -2598,6 +2610,7 @@ class BoiteAOutils:
         liste += [("Action : Habillement, nouvelle commande", lambda: (self.aller_hab("Commandes"), self.hab_form_commande())),
                   ("Action : Habillement, tout exporter pour Excel", lambda: (self.aller_hab("Récap"), self.hab_exporter())),
                   ("Action : Habillement, importer d'e-Atal", lambda: (self.aller_hab("Historique"), self.hab_form_import()))]
+        liste += self.hab_entrees_recherche()
         liste += [
             ("Action : couper ou réactiver le micro", self.basculer_micro),
             ("Action : mode jeu (profil Jeu)", self.mode_jeu),
@@ -3910,6 +3923,40 @@ NOMS_TEMPERATURES = {   # (où, nom donné par LibreHardwareMonitor) -> nom clai
 DOSSIER_PLUGIN = Path(APPDATA) / "Elgato" / "StreamDeck" / "Plugins" / "com.crz.capteurs.sdPlugin"
 
 
+MICROCODE_SUR = 0x12B   # Intel : correctif de l'usure des i5/i7/i9 13e et 14e gen (Vmin Shift), BIOS MSI de fin 2024 et après
+
+
+def revision_microcode():
+    """Révision du microcode du processeur, lue dans le registre (pas besoin d'être admin). None si inconnue."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as cle:
+            brut = winreg.QueryValueEx(cle, "Update Revision")[0]
+    except (ImportError, OSError):
+        return None
+    return lire_microcode(brut)
+
+
+def lire_microcode(brut):
+    """« Update Revision » : 8 octets, la révision Intel est dans les 4 derniers (00 00 00 00 2B 01 00 00 -> 0x12B)."""
+    if isinstance(brut, int):
+        return brut >> 32 or brut or None
+    if not isinstance(brut, (bytes, bytearray)) or len(brut) < 4:
+        return None
+    haut = int.from_bytes(brut[4:8], "little") if len(brut) >= 8 else 0
+    return haut or int.from_bytes(brut[:4], "little") or None
+
+
+def conseil_microcode(rev):
+    """(texte, couleur) pour la page Santé, ou None si la révision est inconnue."""
+    if rev is None:
+        return None
+    if rev < MICROCODE_SUR:
+        return (f"Microcode du processeur 0x{rev:X} : trop ancien. Les i5 de 13e génération peuvent s'abîmer avec. "
+                "Mets à jour le BIOS MSI (version de fin 2024 ou plus récente) : c'est la seule vraie protection.", ORANGE)
+    return f"Microcode du processeur 0x{rev:X} : à jour, ton i5 est protégé contre l'usure des 13e génération.", VERT
+
+
 def diagnostic(appli):
     """Vérifie que chaque morceau de la boîte à outils est bien branché.
     Renvoie [(niveau, titre, explication), ...]. Tourne en arrière-plan : ne touche pas à l'affichage."""
@@ -4095,6 +4142,10 @@ def page_sante(self, cadre):
     libelle(maj, (f"Carte mère MSI PRO B760-P : BIOS {bios[0]} du {bios[1]}. " if bios else "Carte mère MSI PRO B760-P. ") +
             "Compare avec la page MSI ; une mise à jour du BIOS n'est utile que si elle corrige un souci que tu as.",
             10, GRIS, largeur=860).pack(fill="x", pady=(4, 0))
+    micro = conseil_microcode(revision_microcode())
+    if micro:
+        self.info_microcode = libelle(maj, micro[0], 10, micro[1], largeur=860)
+        self.info_microcode.pack(fill="x", pady=(4, 0))
     self.applis_maj = []
 
     # ----- Diagnostic -----
@@ -5126,7 +5177,8 @@ def suivre_jeu(self):
 @methode
 def debut_partie(self, jeu):
     self.partie = {"jeu": jeu, "debut": time.time(), "cpu_max": 0, "gpu_max": 0}
-    if REGLAGES.get("mini_en_jeu", True) and not self.mini:
+    sauf = [m.lower() for m in REGLAGES.get("mini_sauf", []) if m.strip()]
+    if REGLAGES.get("mini_en_jeu", True) and not self.mini and not any(m in jeu.lower() for m in sauf):
         self.ouvrir_mini(retenir=False)   # s'ouvre pour la partie, se range à la fin
     profil = REGLAGES.get("profil_en_jeu", "Jeu")
     if REGLAGES.get("auto_profil") and profil in REGLAGES.get("profils", {}) and REGLAGES.get("profil_actif") != profil:
@@ -6616,6 +6668,8 @@ def page_reglages(self, cadre):
     petit_titre(jeux, "Mini-fenêtre").pack(fill="x", pady=(14, 2))
     ligne(jeux, "mini_en_jeu", "oui_non", "Ouvrir la mini-fenêtre pendant les parties",
           "Températures, charge et VRAM de la carte graphique, durée de la partie. Elle se range toute seule à la fin.")
+    ligne(jeux, "mini_sauf", "liste", "Sauf dans ces jeux",
+          "Un morceau du nom suffit, séparés par des virgules (ex. : ARK, Valheim). Dans ces jeux, elle ne s'ouvre pas toute seule.")
     libelle(jeux, "Pour la rendre plus ou moins visible, choisir les chiffres ou la mettre en colonne : clic droit sur la "
                   "mini-fenêtre. Clic gauche maintenu pour la déplacer, même sur ton deuxième écran.", 9, GRIS, largeur=860).pack(fill="x", pady=(0, 6))
     ligne(jeux, "ping_mini", "oui_non", "Afficher le ping dans la mini-fenêtre",
@@ -7071,7 +7125,25 @@ def hab_global(articles, commandes, aujourdhui=None):
             "prochain": restants[0] if restants else None}
 
 
-def hab_a_faire(g, demandes=()):
+HAB_JOURS_IMPORT = 7   # demandes en cours et pas d'import e-Atal depuis 7 jours : rappel
+HAB_JOURS_RETARD = 30  # commande pas livrée 30 jours après : en retard
+
+
+def hab_en_retard(commandes, aujourdhui=None):
+    """Les commandes pas entièrement reçues, passées il y a HAB_JOURS_RETARD jours ou plus."""
+    jour = dt.date.fromisoformat(aujourdhui or hab_aujourdhui())
+    res = []
+    for c in commandes:
+        try:
+            age = (jour - dt.date.fromisoformat(c.get("date", ""))).days
+        except ValueError:
+            continue
+        if age >= HAB_JOURS_RETARD and hab_recu(c) < int(c.get("qte", 0)):
+            res.append((c, age))
+    return sorted(res, key=lambda x: -x[1])
+
+
+def hab_a_faire(g, demandes=(), import_eatal="", aujourdhui=None, commandes=()):
     """[(niveau, texte, bouton, action)] : échéances dépassées ou proches, pièces à commander, livraisons attendues.
     action = ("articles",) / ("reste", id_article) / ("commandes",)"""
     points = []
@@ -7086,9 +7158,23 @@ def hab_a_faire(g, demandes=()):
             points.append(("info", f"{a['nom']} : {hab_pluriel(s['acmd'], 'pièce')} à commander", "Commander", ("reste", a["id"])))
     if g["att"]:
         points.append(("info", f"{hab_pluriel(g['att'], 'pièce')} en attente de livraison", "Voir", ("commandes",)))
+    retard = hab_en_retard(commandes, aujourdhui)
+    if retard:
+        c, age = retard[0]
+        qui = f" pour {c['agent']}" if c.get("agent") else ""
+        texte = (f"{c.get('article') or 'Commande'}{qui} pas livrée depuis {age} j" if len(retard) == 1
+                 else f"{len(retard)} commandes pas livrées depuis plus de {HAB_JOURS_RETARD} j (la plus vieille : {age} j)")
+        points.append(("alerte", texte + " : relance le magasin", "Voir", ("commandes",)))
     en_cours = sum(1 for d in demandes if hab_demande_en_cours(d))
     if en_cours:
         points.append(("info", f"{hab_pluriel(en_cours, 'demande')} e-Atal pas encore livrée{'s' if en_cours > 1 else ''}", "Voir", ("historique",)))
+        try:
+            jours = (dt.date.fromisoformat(aujourdhui or hab_aujourdhui()) - dt.date.fromisoformat(import_eatal)).days
+        except (TypeError, ValueError):
+            jours = None
+        if jours is None or jours >= HAB_JOURS_IMPORT:
+            texte = f"Dernier import e-Atal il y a {jours} j" if jours is not None else "Pas encore d'import e-Atal"
+            points.append(("attention", texte + " : réimporte pour suivre les livraisons", "Importer", ("import",)))
     return points
 
 
@@ -7153,11 +7239,16 @@ def hab_feuilles(articles, commandes, aujourdhui=None, demandes=(), agents=(), c
     par_article = [["Article", "Taille", "Pièces", "Agents"]]
     for (article, taille), c in sorted(hab_par_article(agents).items(), key=lambda k: (hab_sans_accents(k[0][0]), k[0][1])):
         par_article.append([article, taille, c["nb"], ", ".join(c["noms"])])
+    manques = [["Agent", "Article", "A", "Dotation", "Manque"]]   # seulement les agents dont la fiche est commencée
+    for a in sorted(agents, key=lambda a: hab_sans_accents(a.get("nom", ""))):
+        if a.get("articles"):
+            for nom, n, dot in hab_manques(a, catalogue):
+                manques.append([a.get("nom", ""), nom, n, dot, dot - n])
     cat = [["Code", "Article", "Dotation initiale", "Dotation max", "Tailles"]]
     for c in catalogue:
         cat.append([c.get("code", ""), c.get("nom", ""), c.get("init", ""), c.get("max", ""), " ".join(c.get("tailles", []))])
     return [("Récap", recap), ("Articles", articles_l), ("Commandes", cmd_l), ("Réceptions", rec_l), ("Historique e-Atal", hist),
-            ("Agents", ag), ("Tailles par article", par_article), ("Catalogue", cat)]
+            ("Agents", ag), ("Tailles par article", par_article), ("Catalogue", cat), ("Manques", manques)]
 
 
 def hab_xlsx(feuilles):
@@ -7486,6 +7577,46 @@ def hab_lire_tableau(lignes):
 
 # ---------- les agents : qui a quoi, en quelle taille ----------
 
+def hab_manques(agent, catalogue):
+    """Ce qui manque à un agent par rapport à la dotation initiale du catalogue : [(article, a, dotation)]."""
+    tient = {}
+    for x in agent.get("articles", []):
+        cle = hab_sans_accents(x.get("article", ""))
+        tient[cle] = tient.get(cle, 0) + int(x.get("qte") or 1)
+    res = []
+    for c in catalogue:
+        dot = int(c.get("init") or 0)
+        a = tient.get(hab_sans_accents(c.get("nom", "")), 0)
+        if dot and a < dot:
+            res.append((c["nom"], a, dot))
+    return res
+
+
+def hab_bon_remise(agent, date=None, centre="CIS Acigné"):
+    """Un bon de remise d'habillement à imprimer et faire signer (page HTML)."""
+    e = html.escape
+    lignes = "".join(f"<tr><td>{e(x.get('article', ''))}</td><td>{e(str(x.get('taille', '')))}</td><td class=n>{e(str(x.get('qte') or 1))}</td>"
+                     f"<td>{e(hab_fr(x.get('date')))}</td></tr>" for x in agent.get("articles", []))
+    return f"""<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Bon de remise - {e(agent.get('nom', ''))}</title><style>
+body{{font:14px Arial,sans-serif;color:#111;margin:32px}}h1{{font-size:20px;margin:0}}p{{margin:4px 0}}.g{{color:#555}}
+table{{border-collapse:collapse;width:100%;margin:20px 0}}th,td{{border:1px solid #999;padding:6px 8px;text-align:left}}th{{background:#eee}}.n{{text-align:right}}
+.sig{{display:flex;gap:40px;margin-top:40px}}.sig div{{flex:1;border-top:1px solid #111;padding-top:6px;height:70px}}
+@media print{{button{{display:none}}}}</style></head><body>
+<button onclick="print()">Imprimer</button>
+<h1>Bon de remise d'habillement</h1><p class=g>{e(centre)} · Service Dotation · le {e(hab_fr(date or hab_aujourdhui()))}</p>
+<p><b>Agent :</b> {e(agent.get('nom', ''))}{(' · ' + e(agent['grade'])) if agent.get('grade') else ''}</p>
+<table><tr><th>Article</th><th>Taille</th><th class=n>Qté</th><th>Remis le</th></tr>{lignes or '<tr><td colspan=4>Aucun article noté</td></tr>'}</table>
+<div class=sig><div>Signature de l'agent</div><div>Signature du service dotation</div></div></body></html>"""
+
+
+def hab_taille_agent(agents, nom_agent, article):
+    """La dernière taille notée pour cet agent et cet article (fiche ou commandes), ou ""."""
+    a = next((a for a in agents if hab_sans_accents(a.get("nom", "")) == hab_sans_accents(nom_agent or "")), None)
+    cle = hab_sans_accents(article or "")
+    tailles = [x.get("taille", "") for x in (a or {}).get("articles", []) if hab_sans_accents(x.get("article", "")) == cle and x.get("taille")]
+    return tailles[-1] if tailles else ""
+
+
 def hab_par_article(agents):
     """{(article, taille): {"noms": [agents], "nb": nombre de pièces}}"""
     res = {}
@@ -7719,6 +7850,33 @@ def aller_hab(self, nom):
 
 
 @methode
+def hab_ouvrir_agent(self, a):
+    """Ouvre Habillement > Agents sur la fiche de cet agent (depuis Ctrl+K)."""
+    self.hab_vue_agents, self.hab_cherche_agent, self.hab_agent_choisi = "agents", "", a
+    self.aller_hab("Agents")
+    if getattr(self, "hab_champ_agent", None) is not None and self.hab_champ_agent.winfo_exists():
+        self.hab_champ_agent.delete(0, "end")
+        self.hab_maj_agents()
+        if self.hab_table_agents.exists(a["id"]):
+            self.hab_table_agents.see(a["id"])
+
+
+@methode
+def hab_entrees_recherche(self):
+    """Les agents et les demandes e-Atal, pour les retrouver avec Ctrl+K (nom ou n° DIH)."""
+    hab = getattr(self, "hab", None) or {}
+    liste = [(f"Agent : {a['nom']}" + (f" ({a['grade']})" if a.get("grade") else ""), lambda a=a: self.hab_ouvrir_agent(a))
+             for a in hab.get("agents", []) if a.get("nom")]
+    for d in hab.get("demandes", []):
+        if not d.get("num"):
+            continue
+        morceaux = [d["num"]] + [x for x in (d.get("agent"), d.get("objet"), d.get("etat")) if x]
+        page = "Commandes" if hab_demande_en_cours(d) else "Historique"
+        liste.append(("Demande : " + " · ".join(morceaux), lambda d=d, p=page: (self.aller_hab(p), self.hab_modifier_demande(d))))
+    return liste
+
+
+@methode
 def hab_sauver(self):
     hab_suivre_eatal(self.hab)
     hab_remettre_aux_agents(self.hab)
@@ -7848,7 +8006,7 @@ def hab_maj_accueil(self):
     self.hab_infos["reception"].config(text=f"{g['att']} en attente", fg=ROSE if g["att"] else ETEINT)
 
     vider(self.hab_cadre_a_faire)
-    points = hab_a_faire(g, self.hab.get("demandes", []))
+    points = hab_a_faire(g, self.hab.get("demandes", []), self.hab.get("import_eatal", ""), commandes=self.hab["commandes"])
     self.hab_compteur.config(text=hab_pluriel(len(points), "point") if points else "Rien", fg=ETEINT)
     if not points:
         libelle(self.hab_cadre_a_faire, "Rien à faire", 13, VERT).pack(fill="x", pady=(12, 4))
@@ -7858,6 +8016,7 @@ def hab_maj_accueil(self):
         action = {"articles": lambda: self.aller_hab("Articles"),
                   "commandes": lambda: self.hab_aller_commandes("attente"),
                   "historique": lambda: self.hab_aller_commandes("eatal"),
+                  "import": lambda: self.hab_form_import(),
                   "reste": lambda i=(arg[0] if arg else None): self.hab_form_reste(i)}[quoi]
         ligne_etat(self.hab_cadre_a_faire, niveau, texte, "", bouton, action)
 
@@ -8294,6 +8453,12 @@ def hab_dessiner_fiche(self):
             couleur = ROSE if hab_demande_en_cours(d) else GRIS
             libelle(f, f"{hab_fr(d.get('saisie'))} · {d.get('objet', '')} · {d.get('livraison') or d.get('etat', '')}", 9, couleur,
                     fond=SURFACE, largeur=300).pack(fill="x")
+    if a.get("articles"):
+        manque = hab_manques(a, self.hab.get("catalogue", []))
+        libelle(f, f"Sous la dotation · {len(manque)}" if manque else "Dotation complète", 9, ETEINT, fond=SURFACE).pack(fill="x", pady=(12, 2))
+        if manque:
+            texte = " · ".join(f"{nom} {n}/{dot}" for nom, n, dot in manque[:8]) + (f" · +{len(manque) - 8}" if len(manque) > 8 else "")
+            libelle(f, texte, 9, ORANGE, fond=SURFACE, largeur=300).pack(fill="x")
     cmd = [c for c in self.hab.get("commandes", []) if c.get("agent") and hab_sans_accents(c["agent"]) == hab_sans_accents(a["nom"])
            and hab_recu(c) < int(c.get("qte", 0))]
     if cmd:
@@ -8306,6 +8471,7 @@ def hab_dessiner_fiche(self):
     b = tk.Frame(f, bg=SURFACE)
     b.pack(fill="x", side="bottom")
     Bouton(b, "Commander", lambda: self.hab_form_commande(agent=a["nom"]), "principal", petit=True).pack(side="left", padx=(0, 8))
+    Bouton(b, "Bon de remise", lambda: self.hab_ouvrir_bon(a), petit=True).pack(side="left", padx=(0, 8))
     Bouton(b, "Modifier", lambda: self.hab_form_agent(a), petit=True).pack(side="left")
     Bouton(b, "Supprimer", lambda: self.hab_supprimer_agent(a), petit=True).pack(side="left", padx=8)
 
@@ -8379,6 +8545,22 @@ def hab_form_agent(self, a=None):
     Bouton(boutons, "Annuler", f.destroy).pack(side="right", padx=8)
     self.hab_valider = valider
     return f, nom, grade, lignes, notes, ajouter
+
+
+@methode
+def hab_ouvrir_bon(self, a):
+    """Écrit le bon de remise dans BoiteAOutils\\bons et l'ouvre dans le navigateur (pour l'imprimer)."""
+    dossier = DOSSIER_APPLI / "bons"
+    dossier.mkdir(parents=True, exist_ok=True)
+    nom = re.sub(r"[^A-Za-z0-9_-]+", "_", hab_sans_accents(a["nom"])).strip("_") or "agent"
+    chemin = dossier / f"remise_{nom}_{hab_aujourdhui()}.html"
+    chemin.write_text(hab_bon_remise(a), encoding="utf-8")
+    try:
+        os.startfile(str(chemin))
+    except (AttributeError, OSError) as e:
+        journal(f"Habillement : bon de remise pas ouvert ({e})")
+    self.toast("Bon de remise prêt à imprimer")
+    return chemin
 
 
 @methode
@@ -8973,6 +9155,8 @@ def hab_form_commande(self, c=None, article=None, agent=None):
     def article_change(_e=None):
         choix_taille["values"] = tailles()
         choix_taille.current(0) if collectif() and tailles() else choix_taille.set("")
+        if not collectif():   # la taille déjà notée dans sa fiche pour cet article
+            choix_taille.set(hab_taille_agent(self.hab.get("agents", []), choix_pour.get(), choix_art.get()))
         choix_taille.configure(state="readonly" if collectif() else "normal")
     choix_art.bind("<<ComboboxSelected>>", article_change)
     choix_taille.configure(state="readonly" if collectif() else "normal")
