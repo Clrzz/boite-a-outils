@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.8.3"
+VERSION = "3.8.4"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -88,6 +88,7 @@ REGLAGES_DEFAUT = {
     "mini_fenetre": False,       # petite fenêtre toujours visible avec les températures
     "mini_pos": None,
     "mini_en_jeu": True,         # la mini-fenêtre s'ouvre toute seule pendant une partie
+    "mini_sauf": [],             # ... sauf dans ces jeux (morceau du nom, ex. « ARK »)
     "ping_mini": True,           # le ping (et d'où vient le lag) dans la mini-fenêtre
     "mini_opacite": "Discrète",  # Opaque, Normale, Discrète, Très discrète, Fond invisible
     "mini_taille": "Petite",     # Petite ou Normale
@@ -2142,6 +2143,11 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.8.4", "Mini-fenêtre jeu par jeu, relance du magasin, test de la RAM", [
+        "Réglages > Jeux > Mini-fenêtre : « Sauf dans ces jeux », pour qu'elle ne s'ouvre pas dans les jeux où elle te gêne",
+        "Habillement > Commandes : « Copier pour le magasin » prépare un message avec tout ce qui n'est pas encore livré, à coller dans un mail ou un SMS",
+        "Santé du PC > Diagnostic : « Tester la RAM » lance le test de Windows et affiche le résultat du dernier test",
+    ]),
     ("3.8.3", "Demandes complètes et tailles retenues", [
         "Fiche d'une demande e-Atal : l'agent se choisit dans ta liste, et tu notes l'article et la taille. « Faire la commande » les reprend",
         "Une taille (ou un article) que tu tapes à la main est gardée dans le catalogue, et proposée la fois suivante",
@@ -3910,6 +3916,51 @@ NOMS_TEMPERATURES = {   # (où, nom donné par LibreHardwareMonitor) -> nom clai
 DOSSIER_PLUGIN = Path(APPDATA) / "Elgato" / "StreamDeck" / "Plugins" / "com.crz.capteurs.sdPlugin"
 
 
+def dernier_test_ram():
+    """Le dernier résultat du test de mémoire de Windows (journal Système, lisible sans droits admin). None si jamais fait."""
+    commande = ("Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-MemoryDiagnostics-Results'} "
+                "-MaxEvents 1 -ErrorAction SilentlyContinue | Select-Object @{n='Date';e={$_.TimeCreated.ToString('yyyy-MM-dd HH:mm')}},Id,Message | "
+                "ConvertTo-Json -Compress")
+    sortie = subprocess.run(["powershell", "-NoProfile", "-Command", commande], capture_output=True, text=True, encoding=ENCODAGE, errors="replace",
+                            timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
+    return lire_test_ram(sortie)
+
+
+def lire_test_ram(sortie):
+    """JSON de PowerShell -> {"date": "2026-12-26 08:15", "ok": True/False/None, "texte": ...} ou None."""
+    try:
+        brut = json.loads(sortie) if sortie else None
+    except ValueError:
+        return None
+    if isinstance(brut, list):
+        brut = brut[0] if brut else None
+    if not isinstance(brut, dict) or not brut.get("Date"):
+        return None
+    texte = " ".join(str(brut.get("Message") or "").split())
+    bas = texte.lower()
+    if any(m in bas for m in ("aucune erreur", "no errors", "n'a détecté aucune", "did not detect")):
+        ok = True
+    elif "erreur" in bas or "error" in bas:
+        ok = False
+    else:
+        ok = None
+    return {"date": brut["Date"], "ok": ok, "texte": texte}
+
+
+def texte_test_ram(res):
+    """(phrase, couleur) pour la page Santé."""
+    if res is None:
+        return "Aucun test de la RAM n'a encore été fait sur ce PC.", GRIS
+    j, h = res["date"].split(" ") if " " in res["date"] else (res["date"], "")
+    quand = "le " + "/".join(reversed(j.split("-"))) + (f" à {h}" if h else "")
+    if res["ok"] is True:
+        return f"Dernier test {quand} : aucune erreur, ta RAM est stable.", VERT
+    if res["ok"] is False:
+        return (f"Dernier test {quand} : Windows a trouvé des erreurs. Avec le XMP, essaie de monter la tension DRAM d'un cran "
+                "dans le BIOS, ou de passer la RAM en 3000.", ROUGE)
+    return f"Dernier test {quand} : {res['texte'][:160]}", GRIS
+
+
 def diagnostic(appli):
     """Vérifie que chaque morceau de la boîte à outils est bien branché.
     Renvoie [(niveau, titre, explication), ...]. Tourne en arrière-plan : ne touche pas à l'affichage."""
@@ -4110,6 +4161,15 @@ def page_sante(self, cadre):
     self.cadre_diagnostic = tk.Frame(diag, bg=CARTE)
     self.cadre_diagnostic.pack(fill="x")
     self.points_diagnostic = []
+    tete = tk.Frame(diag, bg=CARTE)
+    tete.pack(fill="x", pady=(16, 0))
+    libelle(tete, "Mémoire (RAM)", 12, TEXTE, True).pack(side="left")
+    Bouton(tete, "Tester la RAM", self.tester_ram, petit=True).pack(side="right")
+    self.info_ram = libelle(diag, "Lecture du dernier test...", 10, GRIS, largeur=860)
+    self.info_ram.pack(fill="x", pady=(2, 0))
+    libelle(diag, "Le test de Windows redémarre le PC et dure 15 à 20 minutes. Il vérifie que la RAM tient avec le XMP.",
+            9, ETEINT, largeur=860).pack(fill="x", pady=(2, 0))
+    self.racine.after(3000, self.afficher_test_ram)
     onglets.quand_change = lambda nom: nom == "Diagnostic" and self.lancer_diagnostic()
 
     # ----- Souris et clavier -----
@@ -4870,6 +4930,31 @@ def bouton_luminosite(self, nom):
     self.en_fond(lambda: self.changer_luminosite(nom), ensuite)
 
 
+@methode
+def afficher_test_ram(self):
+    def ensuite(res):
+        if getattr(self, "info_ram", None) is None or not self.info_ram.winfo_exists():
+            return
+        texte, couleur = texte_test_ram(None if isinstance(res, Exception) else res)
+        self.info_ram.config(text=texte, fg=couleur)
+    self.en_fond(dernier_test_ram, ensuite)
+
+
+@methode
+def tester_ram(self):
+    if getattr(self, "jeu_actuel", None):
+        return self.toast(f"Tu es sur {self.jeu_actuel} : lance le test après ta partie.")
+    if not messagebox.askyesno("Tester la RAM",
+                               "Windows va te proposer de redémarrer pour tester la RAM (15 à 20 minutes, écran bleu de test).\n\n"
+                               "Enregistre ce que tu as en cours avant. Le résultat s'affichera ici au retour sur Windows.\n\n"
+                               "Ouvrir l'outil de test ?"):
+        return
+    try:
+        os.startfile("mdsched.exe")
+    except (AttributeError, OSError):
+        self.toast("Impossible d'ouvrir l'outil de test de Windows", "attention")
+
+
 # =============================================================
 #  🎮 JEUX  -  lancer une partie, temps de jeu, résumé des sessions
 # =============================================================
@@ -5126,7 +5211,8 @@ def suivre_jeu(self):
 @methode
 def debut_partie(self, jeu):
     self.partie = {"jeu": jeu, "debut": time.time(), "cpu_max": 0, "gpu_max": 0}
-    if REGLAGES.get("mini_en_jeu", True) and not self.mini:
+    sauf = [m.lower() for m in REGLAGES.get("mini_sauf", []) if m.strip()]
+    if REGLAGES.get("mini_en_jeu", True) and not self.mini and not any(m in jeu.lower() for m in sauf):
         self.ouvrir_mini(retenir=False)   # s'ouvre pour la partie, se range à la fin
     profil = REGLAGES.get("profil_en_jeu", "Jeu")
     if REGLAGES.get("auto_profil") and profil in REGLAGES.get("profils", {}) and REGLAGES.get("profil_actif") != profil:
@@ -6616,6 +6702,8 @@ def page_reglages(self, cadre):
     petit_titre(jeux, "Mini-fenêtre").pack(fill="x", pady=(14, 2))
     ligne(jeux, "mini_en_jeu", "oui_non", "Ouvrir la mini-fenêtre pendant les parties",
           "Températures, charge et VRAM de la carte graphique, durée de la partie. Elle se range toute seule à la fin.")
+    ligne(jeux, "mini_sauf", "liste", "Sauf dans ces jeux",
+          "Un morceau du nom suffit, séparés par des virgules (ex. : ARK, Valheim). Dans ces jeux, elle ne s'ouvre pas toute seule.")
     libelle(jeux, "Pour la rendre plus ou moins visible, choisir les chiffres ou la mettre en colonne : clic droit sur la "
                   "mini-fenêtre. Clic gauche maintenu pour la déplacer, même sur ton deuxième écran.", 9, GRIS, largeur=860).pack(fill="x", pady=(0, 6))
     ligne(jeux, "ping_mini", "oui_non", "Afficher le ping dans la mini-fenêtre",
@@ -7069,6 +7157,34 @@ def hab_global(articles, commandes, aujourdhui=None):
     return {"tous": tous, "tot": sum(s["tot"] for _, s in tous), "rc": sum(s["rc"] for _, s in tous),
             "att": sum(s["att"] for _, s in tous), "acmd": sum(s["acmd"] for _, s in tous),
             "prochain": restants[0] if restants else None}
+
+
+def hab_texte_relance(articles, commandes, aujourdhui=None, centre="CIS Acigné"):
+    """Les commandes pas entièrement reçues, en texte simple à coller dans un mail ou un SMS au magasin. "" s'il n'y en a pas."""
+    jour = aujourdhui or hab_aujourdhui()
+    noms = {a["id"]: a["nom"] for a in articles}
+    lignes = []
+    for c in sorted(commandes, key=lambda c: c.get("date", "")):
+        reste = int(c.get("qte", 0)) - hab_recu(c)
+        if reste <= 0:
+            continue
+        t = f"- {hab_nom_commande(c, noms)}"
+        if c.get("taille"):
+            t += f" taille {c['taille']}"
+        t += f" : {reste} pièce{'s' if reste > 1 else ''}"
+        if hab_recu(c):
+            t += f" (sur {c.get('qte')})"
+        if c.get("agent"):
+            t += f", pour {c['agent']}"
+        if c.get("date"):
+            t += f", commandée le {hab_fr(c['date'])}"
+        if c.get("dih"):
+            t += f" ({c['dih']})"
+        lignes.append(t)
+    if not lignes:
+        return ""
+    return "\n".join(["Bonjour,", "", f"Voici les commandes d'habillement du {centre} pas encore livrées au {hab_fr(jour)} :", ""]
+                     + lignes + ["", "Pouvez-vous me dire où elles en sont ?", "Merci, bonne journée."])
 
 
 def hab_a_faire(g, demandes=()):
@@ -7995,6 +8111,7 @@ def hab_page_commandes(self, cadre):
     Bouton(bas, "Modifier", self.hab_modifier_commande, petit=True).pack(side="left", padx=(0, 8))
     Bouton(bas, "Supprimer", self.hab_supprimer_commande, petit=True).pack(side="left", padx=(0, 8))
     Bouton(bas, "Exporter pour Excel", self.hab_exporter, petit=True).pack(side="left")
+    Bouton(bas, "Copier pour le magasin", self.hab_copier_relance, petit=True).pack(side="left", padx=(8, 0))
     self.hab_btn_lier = Bouton(bas, "Faire la commande", self.hab_commander_demande, "principal", petit=True)
     self.hab_btn_import_cmd = Bouton(bas, "Importer d'e-Atal", self.hab_form_import, petit=True)
     self.hab_pied_cmd = libelle(bas, "", 9, ETEINT)
@@ -8764,6 +8881,16 @@ def hab_copier(self):
     self.racine.clipboard_clear()
     self.racine.clipboard_append(hab_texte(self.hab["articles"], self.hab["commandes"]))
     self.toast("Récap copié : colle-le où tu veux (Ctrl+V)")
+
+
+@methode
+def hab_copier_relance(self):
+    texte = hab_texte_relance(self.hab["articles"], self.hab["commandes"])
+    if not texte:
+        return self.toast("Aucune commande en attente : rien à relancer")
+    self.racine.clipboard_clear()
+    self.racine.clipboard_append(texte)
+    self.toast("Message copié : colle-le dans ton mail ou ton SMS au magasin (Ctrl+V)")
 
 
 # ---------- les fenêtres de saisie ----------
