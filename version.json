@@ -1,6 +1,6 @@
 {
-  "version": "3.8.4",
+  "version": "3.8.5",
   "plugin": "1.4.9",
-  "notes": "Mini-fenêtre : « Sauf dans ces jeux » (Réglages > Jeux). Habillement > Commandes : « Copier pour le magasin » prépare un message de relance avec ce qui n'est pas livré. Santé du PC > Diagnostic : « Tester la RAM » et résultat du dernier test.",
-  "sha256": "0db1e2c8678582670b59165497b89b875824548e458623f3481d65156b85c07c"
+  "notes": "Entretien > Nettoyer : « Couper les pubs » de Windows (menu Démarrer, écran de verrouillage, notifications, recherche) et « Remettre comme avant ». Santé du PC > Écran : « Tester l'image en mouvement » pour régler l'overdrive.",
+  "sha256": "03f99e8b103feae79a9515140bad7f82180d5bc09258880c58154ef0e0282ef6"
 }
