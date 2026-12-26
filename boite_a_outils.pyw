@@ -61,7 +61,7 @@ APPDATA = os.environ.get("APPDATA", "")
 DOSSIER_APPLI = Path.home() / "BoiteAOutils"
 FICHIER_REGLAGES = DOSSIER_APPLI / "reglages.json"
 
-VERSION = "3.8.4"
+VERSION = "3.8.5"
 # Les mises à jour sont publiées ici (dépôt GitHub public de Crz)
 DEPOT_MAJ = "https://raw.githubusercontent.com/Clrzz/boite-a-outils/main/"
 
@@ -2143,6 +2143,10 @@ class Navigation:
 # =============================================================
 
 NOUVEAUTES = [
+    ("3.8.5", "Windows sans pubs, test de l'image en mouvement", [
+        "Entretien > Nettoyer : « Couper les pubs » de Windows (menu Démarrer, écran de verrouillage, notifications, recherche), et « Remettre comme avant »",
+        "Santé du PC > Écran : « Tester l'image en mouvement » pour trouver le bon réglage d'overdrive de ton écran",
+    ]),
     ("3.8.4", "Mini-fenêtre jeu par jeu, relance du magasin, test de la RAM", [
         "Réglages > Jeux > Mini-fenêtre : « Sauf dans ces jeux », pour qu'elle ne s'ouvre pas dans les jeux où elle te gêne",
         "Habillement > Commandes : « Copier pour le magasin » prépare un message avec tout ce qui n'est pas encore livré, à coller dans un mail ou un SMS",
@@ -3915,6 +3919,8 @@ NOMS_TEMPERATURES = {   # (où, nom donné par LibreHardwareMonitor) -> nom clai
 }
 DOSSIER_PLUGIN = Path(APPDATA) / "Elgato" / "StreamDeck" / "Plugins" / "com.crz.capteurs.sdPlugin"
 
+PAGE_TEST_MOUVEMENT = "https://www.testufo.com/ghosting"
+
 
 def dernier_test_ram():
     """Le dernier résultat du test de mémoire de Windows (journal Système, lisible sans droits admin). None si jamais fait."""
@@ -4770,6 +4776,11 @@ def onglet_ecran(self, page):
     libelle(page, "L'écran passe en plein écran d'une seule couleur. Cherche un point qui ne change pas. "
                   "Clic ou Espace : couleur suivante. Échap : quitter.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 8))
     Bouton(page, "▶ Lancer le test", self.test_pixels, petit=True).pack(anchor="w")
+    libelle(page, "Image en mouvement (overdrive)", 13, TEXTE, True).pack(fill="x", pady=(18, 0))
+    libelle(page, "Ouvre une page de test où un OVNI défile. Dans le menu de l'écran (boutons au dos), essaie chaque cran "
+                  "d'« Overdrive » ou « Temps de réponse » : garde celui où l'OVNI est net, sans traînée sombre ni halo clair. "
+                  "Souvent, c'est le cran du milieu.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 8))
+    Bouton(page, "▶ Tester l'image en mouvement", lambda: os.startfile(PAGE_TEST_MOUVEMENT), petit=True).pack(anchor="w")
     self.verifier_ecrans()
 
 
@@ -6083,6 +6094,17 @@ def page_entretien(self, cadre):
     self.info_dernier_nettoyage = libelle(nettoyer, "", 9, GRIS)
     self.info_dernier_nettoyage.pack(fill="x")
     self.afficher_dernier_nettoyage()
+    tete = tk.Frame(nettoyer, bg=CARTE)
+    tete.pack(fill="x", pady=(20, 0))
+    libelle(tete, "Pubs de Windows", 13, TEXTE, True).pack(side="left")
+    Bouton(tete, "Remettre comme avant", self.remettre_pubs_windows, petit=True).pack(side="right")
+    Bouton(tete, "Couper les pubs", self.couper_pubs_windows, "principal", petit=True).pack(side="right", padx=8)
+    libelle(nettoyer, "Coupe les suggestions et les pubs du menu Démarrer, de l'écran de verrouillage, des notifications, "
+                      "de la recherche, et l'identifiant de publicité. Ce ne sont que des réglages de ton compte Windows : "
+                      "rien n'est supprimé, et « Remettre comme avant » remet tes anciens réglages.", 9, GRIS, largeur=860).pack(fill="x", pady=(2, 4))
+    self.info_pubs = libelle(nettoyer, "", 10, GRIS)
+    self.info_pubs.pack(fill="x")
+    self.afficher_pubs_windows()
 
     # ----- Ranger -----
     ranger_ = onglets.ajouter("Ranger")
@@ -6939,6 +6961,119 @@ def fenetre_qr(self, fichier, qr):
     f.bind("<Escape>", lambda e: fermer())
     self.fenetre_envoi = (f, lien, envoye)
     surveiller()
+
+
+# ---------- pubs de Windows (réglages du compte, HKCU : pas besoin d'être admin) ----------
+_CDM = r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager"
+_ADV = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+PUBS_WINDOWS = [   # (clé, valeur, ce que ça coupe)
+    (_ADV, "Start_IrisRecommendations", "conseils et applis recommandées dans le menu Démarrer"),
+    (_CDM, "SubscribedContent-338388Enabled", "suggestions dans le menu Démarrer"),
+    (_CDM, "SystemPaneSuggestionsEnabled", "suggestions dans le menu Démarrer"),
+    (_CDM, "SubscribedContent-338389Enabled", "conseils et astuces en notification"),
+    (_CDM, "SoftLandingEnabled", "conseils et astuces en notification"),
+    (_CDM, "SubscribedContent-338387Enabled", "anecdotes et conseils sur l'écran de verrouillage"),
+    (_CDM, "RotatingLockScreenOverlayEnabled", "anecdotes et conseils sur l'écran de verrouillage"),
+    (_CDM, "SubscribedContent-353694Enabled", "contenu suggéré dans les Paramètres"),
+    (_CDM, "SubscribedContent-353696Enabled", "contenu suggéré dans les Paramètres"),
+    (_CDM, "SilentInstalledAppsEnabled", "applis sponsorisées installées sans demander"),
+    (_ADV, "ShowSyncProviderNotifications", "pubs dans l'Explorateur de fichiers"),
+    (r"Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo", "Enabled", "identifiant de publicité"),
+    (r"Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement", "ScoobeSystemSettingEnabled", "« finir de configurer Windows »"),
+    (r"Software\Microsoft\Windows\CurrentVersion\SearchSettings", "IsDynamicSearchBoxEnabled", "points forts de la recherche"),
+    (r"Software\Microsoft\Windows\CurrentVersion\Privacy", "TailoredExperiencesWithDiagnosticDataEnabled", "expériences personnalisées"),
+]
+FICHIER_PUBS_AVANT = DOSSIER_APPLI / "pubs_windows_avant.json"
+
+
+def _registre():
+    import winreg
+    return winreg
+
+
+def lire_reglage_windows(cle, nom, reg=None):
+    reg = reg or _registre()
+    try:
+        with reg.OpenKey(reg.HKEY_CURRENT_USER, cle) as k:
+            return reg.QueryValueEx(k, nom)[0]
+    except OSError:
+        return None
+
+
+def etat_pubs_windows(reg=None):
+    """(nombre de réglages déjà coupés, total)."""
+    return sum(lire_reglage_windows(c, n, reg) == 0 for c, n, _ in PUBS_WINDOWS), len(PUBS_WINDOWS)
+
+
+def couper_pubs(reg=None):
+    """Met chaque réglage à 0 et renvoie les anciennes valeurs (None = n'existait pas), pour pouvoir les remettre."""
+    reg = reg or _registre()
+    avant = {}
+    for cle, nom, _ in PUBS_WINDOWS:
+        avant[f"{cle}|{nom}"] = lire_reglage_windows(cle, nom, reg)
+        with reg.CreateKeyEx(reg.HKEY_CURRENT_USER, cle, 0, reg.KEY_SET_VALUE) as k:
+            reg.SetValueEx(k, nom, 0, reg.REG_DWORD, 0)
+    return avant
+
+
+def remettre_pubs(avant, reg=None):
+    reg = reg or _registre()
+    for cle_nom, valeur in avant.items():
+        cle, nom = cle_nom.split("|", 1)
+        try:
+            with reg.CreateKeyEx(reg.HKEY_CURRENT_USER, cle, 0, reg.KEY_SET_VALUE) as k:
+                if valeur is None:
+                    reg.DeleteValue(k, nom)
+                else:
+                    reg.SetValueEx(k, nom, 0, reg.REG_DWORD, int(valeur))
+        except OSError:
+            pass
+
+
+@methode
+def afficher_pubs_windows(self):
+    if getattr(self, "info_pubs", None) is None or not self.info_pubs.winfo_exists():
+        return
+    try:
+        coupes, total = etat_pubs_windows()
+    except ImportError:
+        return self.info_pubs.config(text="Disponible seulement sous Windows.", fg=GRIS)
+    reste = total - coupes
+    if reste == 0:
+        self.info_pubs.config(text="Les pubs de Windows sont coupées.", fg=VERT)
+    else:
+        self.info_pubs.config(text=f"{reste} réglage{'s' if reste > 1 else ''} de pub encore actif{'s' if reste > 1 else ''} sur {total}.", fg=GRIS)
+
+
+@methode
+def couper_pubs_windows(self):
+    try:
+        avant = couper_pubs()
+    except ImportError:
+        return self.toast("Disponible seulement sous Windows", "attention")
+    except OSError:
+        self.afficher_pubs_windows()
+        return self.toast("Windows a refusé certains réglages", "attention")
+    if not FICHIER_PUBS_AVANT.exists():      # on garde les réglages d'origine, pas ceux d'un 2e clic
+        ecrire_json(FICHIER_PUBS_AVANT, avant)
+    journal("Pubs de Windows coupées")
+    self.afficher_pubs_windows()
+    self.toast("Pubs de Windows coupées. Certaines disparaissent après le prochain redémarrage.")
+
+
+@methode
+def remettre_pubs_windows(self):
+    avant = charger_json(FICHIER_PUBS_AVANT, None)
+    if not avant:
+        return self.toast("Rien à remettre : les pubs n'ont pas été coupées depuis la boîte")
+    try:
+        remettre_pubs(avant)
+    except ImportError:
+        return self.toast("Disponible seulement sous Windows", "attention")
+    FICHIER_PUBS_AVANT.unlink(missing_ok=True)
+    journal("Pubs de Windows remises comme avant")
+    self.afficher_pubs_windows()
+    self.toast("Réglages remis comme avant (certains après le prochain redémarrage)")
 
 
 # =============================================================
