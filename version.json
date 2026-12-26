@@ -1,6 +1,6 @@
 {
-  "version": "3.8.3",
+  "version": "3.8.4",
   "plugin": "1.4.9",
-  "notes": "Demandes e-Atal : l'agent se choisit dans ta liste, et tu notes l'article et la taille (repris par « Faire la commande »). Une taille ou un article tapé à la main est gardé dans le catalogue pour la fois suivante.",
-  "sha256": "168c80d7e5c8803ae863fbb1ecb91c24f47dffc9eb9c7f3ec7d09a778e3de47d"
+  "notes": "Mini-fenêtre : « Sauf dans ces jeux » (Réglages > Jeux). Habillement > Commandes : « Copier pour le magasin » prépare un message de relance avec ce qui n'est pas livré. Santé du PC > Diagnostic : « Tester la RAM » et résultat du dernier test.",
+  "sha256": "0db1e2c8678582670b59165497b89b875824548e458623f3481d65156b85c07c"
 }
